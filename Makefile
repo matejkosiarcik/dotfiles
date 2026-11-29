@@ -73,7 +73,7 @@ build:
 
 
 .PHONY: install
-install:
+install: build
 	$(define_log_function); log INFO 'Installing dotfiles'
 	PATH="$(PROJECT_DIR)/venv/bin:$${PATH}" \
 		dotbot -c './install.conf.yml'
