@@ -11,10 +11,13 @@
 [alias]
     c = commit
     ch = checkout
-    d = diff
-    ds = diff --staged
     r = reset
     s = status
+    d = diff2html
+    ds = diff2html --staged
+
+    # Custom diff
+    diff2html = "!command() { git diff \"${@}\" | diff2html -s side -i stdin; }; command"
 
     # Update script
     up = "!command() { git-update; }; command"
