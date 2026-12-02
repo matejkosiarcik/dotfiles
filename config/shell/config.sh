@@ -32,8 +32,7 @@ alias exa='exa --long --tree --git-ignore --time modified --time-style long-iso 
 
 # Git aliases
 # TODO: install diff2html as project dependency
-alias ds='git diff --staged | diff2html -s side -i stdin'
-alias d2h='diff2html -s side -i stdin'
+alias ds='git ds'
 alias t='tig'
 alias s='tig status'
 alias g='git'
