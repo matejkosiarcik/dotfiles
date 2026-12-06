@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_ruby_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_ruby_version() {
     version="${1}"
 
@@ -18,13 +14,9 @@ normalize_ruby_version() {
     *) ;;
     esac
 
-    if is_ruby_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-ruby_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
 }
 
 ruby_version_from_tool_versions() {
@@ -122,7 +114,7 @@ resolve_ruby_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.ruby-version" ]; then
-                version="$(ruby_version_from_version_file "${version_directory}/.ruby-version")"
+                version="$(project_update_version_from_file "${version_directory}/.ruby-version")"
                 version="$(normalize_ruby_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"

@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_go_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_go_version() {
     version="${1}"
 
@@ -15,13 +11,9 @@ normalize_go_version() {
     *) ;;
     esac
 
-    if is_go_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-go_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
 }
 
 go_version_from_tool_versions() {
@@ -126,7 +118,7 @@ resolve_go_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.go-version' '.golang-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(go_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_go_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -262,16 +254,6 @@ go_common_directory() (
     printf '%s\n' "${common_directory}"
 )
 
-go_relative_directory() (
-    relative_root="${1}"
-    relative_path="${2}"
-    if [ "${relative_root}" = "${relative_path}" ]; then
-        printf '.\n'
-    else
-        printf '%s\n' "${relative_path#"${relative_root}/"}"
-    fi
-)
-
 go_require_repository_directory() (
     repository_directory="${1}"
     required_directory="${2}"
@@ -344,8 +326,8 @@ update_go_modules() (
         return 1
     fi
 
-    project_directory="$(go_relative_directory "${input_directory}" "${go_directory}")"
-    workspace_relative_directory="$(go_relative_directory "${input_directory}" "${workspace_directory}")"
+    project_directory="$(project_update_relative_directory "${input_directory}" "${go_directory}")"
+    workspace_relative_directory="$(project_update_relative_directory "${input_directory}" "${workspace_directory}")"
 
     if [ ! -e "${go_sum_path}" ]; then
         touch "${go_sum_path}" || return 1

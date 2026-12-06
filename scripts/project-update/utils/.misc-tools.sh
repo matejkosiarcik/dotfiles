@@ -1,6 +1,18 @@
 #!/bin/sh
 set -euf
 
+project_update_is_simple_version() {
+    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
+}
+
+project_update_version_from_file() {
+    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
+}
+
+project_update_numeric_version_from_file() {
+    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[0-9]+(\.[0-9]+){0,2}$/{ p; q; }' <"${1}"
+}
+
 project_update_repository_root() (
     project_directory="${1}"
     if ! repository_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then

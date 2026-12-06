@@ -7,10 +7,6 @@ is_python_version() {
     printf '%s\n' "${1}" | grep -qE '^[0-9]+(\.[0-9]+){0,2}$'
 }
 
-python_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[0-9]+(\.[0-9]+){0,2}$/{ p; q; }' <"${1}"
-}
-
 python_version_from_tool_versions() {
     awk '
         {
@@ -148,7 +144,7 @@ resolve_python_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.python-version' '.python-versions'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(python_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_numeric_version_from_file "${version_directory}/${version_file}")"
                     if is_python_version "${version}"; then
                         printf '%s\n' "${version}"
                         return

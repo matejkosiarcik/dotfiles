@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_dart_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_dart_version() {
     version="${1}"
 
@@ -18,7 +14,7 @@ normalize_dart_version() {
     *) ;;
     esac
 
-    if is_dart_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
 }
@@ -43,10 +39,6 @@ normalize_flutter_version() {
     if is_flutter_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-dart_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
 }
 
 dart_version_from_tool_versions() {
@@ -221,7 +213,7 @@ resolve_dart_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.dart-version" ]; then
-                version="$(dart_version_from_version_file "${version_directory}/.dart-version")"
+                version="$(project_update_version_from_file "${version_directory}/.dart-version")"
                 version="$(normalize_dart_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -282,7 +274,7 @@ resolve_flutter_version() {
             for version_file in '.flutter-version' '.fvmrc' '.fvm/fvm_config.json'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
                     if [ "${version_file}" = '.flutter-version' ]; then
-                        version="$(dart_version_from_version_file "${version_directory}/${version_file}")"
+                        version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     else
                         version="$(flutter_version_from_fvm_config "${version_directory}/${version_file}")"
                     fi

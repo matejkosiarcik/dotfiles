@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_haskell_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_haskell_version() {
     version="${1}"
 
@@ -18,13 +14,9 @@ normalize_haskell_version() {
     *) ;;
     esac
 
-    if is_haskell_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-haskell_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
 }
 
 haskell_version_from_tool_versions() {
@@ -139,7 +131,7 @@ resolve_haskell_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.ghc-version' '.haskell-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(haskell_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_haskell_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"

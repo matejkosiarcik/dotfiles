@@ -23,10 +23,6 @@ normalize_elixir_version() {
     fi
 }
 
-elixir_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
 elixir_version_from_tool_versions() {
     awk '
         {
@@ -93,7 +89,7 @@ resolve_elixir_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.elixir-version" ]; then
-                version="$(elixir_version_from_version_file "${version_directory}/.elixir-version")"
+                version="$(project_update_version_from_file "${version_directory}/.elixir-version")"
                 version="$(normalize_elixir_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"

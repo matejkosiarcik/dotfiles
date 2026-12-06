@@ -3,6 +3,8 @@ set -euf
 
 test_source_directory="$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)"
 # shellcheck disable=SC1091
+. "${test_source_directory}/utils/.misc-tools.sh"
+# shellcheck disable=SC1091
 . "${test_source_directory}/utils/.go-tools.sh"
 
 test_temp_directory="$(mktemp -d)"

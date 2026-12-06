@@ -23,10 +23,6 @@ normalize_gradle_version() {
     fi
 }
 
-gradle_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
 gradle_version_from_tool_versions() {
     awk '
         {
@@ -104,10 +100,6 @@ normalize_java_version() {
     if is_java_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-java_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
 }
 
 java_version_from_tool_versions() {
@@ -227,7 +219,7 @@ resolve_gradle_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.gradle-version" ]; then
-                version="$(gradle_version_from_version_file "${version_directory}/.gradle-version")"
+                version="$(project_update_version_from_file "${version_directory}/.gradle-version")"
                 version="$(normalize_gradle_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -288,7 +280,7 @@ resolve_java_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.java-version' '.jdk-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(java_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_java_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"

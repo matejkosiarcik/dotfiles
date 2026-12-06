@@ -7,10 +7,6 @@ is_rust_version() {
     printf '%s\n' "${1}" | grep -qE '^(latest|stable|beta|nightly|[0-9]+(\.[0-9]+){0,2})$'
 }
 
-rust_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
 rust_version_from_toolchain_file() {
     awk -F '=' '
         function trim(value) {
@@ -145,7 +141,7 @@ resolve_rust_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.rust-version" ]; then
-                version="$(rust_version_from_version_file "${version_directory}/.rust-version")"
+                version="$(project_update_version_from_file "${version_directory}/.rust-version")"
                 if is_rust_version "${version}"; then
                     printf '%s\n' "${version}"
                     return

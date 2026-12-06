@@ -1,14 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_swift_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
-swift_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[0-9]+(\.[0-9]+){0,2}$/{ p; q; }' <"${1}"
-}
-
 swift_version_from_tool_versions() {
     awk '
         {
@@ -66,8 +58,8 @@ resolve_swift_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.swift-version" ]; then
-                version="$(swift_version_from_version_file "${version_directory}/.swift-version")"
-                if is_swift_version "${version}"; then
+                version="$(project_update_numeric_version_from_file "${version_directory}/.swift-version")"
+                if project_update_is_simple_version "${version}"; then
                     printf '%s\n' "${version}"
                     return
                 fi
@@ -78,7 +70,7 @@ resolve_swift_version() {
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
                     version="$(swift_version_from_mise_config "${version_directory}/${mise_file}")"
-                    if is_swift_version "${version}"; then
+                    if project_update_is_simple_version "${version}"; then
                         printf '%s\n' "${version}"
                         return
                     fi
@@ -89,7 +81,7 @@ resolve_swift_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
                 version="$(swift_version_from_tool_versions "${version_directory}/.tool-versions")"
-                if is_swift_version "${version}"; then
+                if project_update_is_simple_version "${version}"; then
                     printf '%s\n' "${version}"
                     return
                 fi
@@ -99,7 +91,7 @@ resolve_swift_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/Package.swift" ]; then
                 version="$(swift_version_from_package_file "${version_directory}/Package.swift")"
-                if is_swift_version "${version}"; then
+                if project_update_is_simple_version "${version}"; then
                     printf '%s\n' "${version}"
                     return
                 fi
