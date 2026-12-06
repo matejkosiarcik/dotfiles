@@ -272,14 +272,34 @@ go_relative_directory() (
     fi
 )
 
+go_require_repository_directory() (
+    repository_directory="${1}"
+    required_directory="${2}"
+    case "${required_directory}/" in
+    "${repository_directory%/}/"*) return 0 ;;
+    *)
+        printf 'Cannot update Go module: required directory %s is outside the current Git repository %s. Keep the Go workspace and local replacements inside the repository.\n' \
+            "${required_directory}" "${repository_directory}" >&2
+        return 1
+        ;;
+    esac
+)
+
 update_go_modules() (
     go_mod_file="${1}"
     update_target="${2}"
 
     printf '# Updating Go module at %s\n' "${go_mod_file}" >&2
 
+    if ! git_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        printf 'Cannot update Go module: the current directory is not inside a Git repository.\n' >&2
+        return 1
+    fi
+    git_root="$(cd "${git_root}" && pwd -P)" || return 1
     go_directory="$(cd "$(dirname "${go_mod_file}")" && pwd -P)" || return 1
+    go_require_repository_directory "${git_root}" "${go_directory}" || return 1
     workspace_directory="$(go_workspace_directory "${go_directory}")" || return 1
+    go_require_repository_directory "${git_root}" "${workspace_directory}" || return 1
     go_sum_path="${go_directory}/go.sum"
     go_version="$(resolve_go_version "${go_directory}")" || return 1
     printf '# Resolved Go version %s for %s\n' "${go_version}" "${go_mod_file}" >&2
@@ -297,6 +317,7 @@ update_go_modules() (
             "${go_temp_directory}/work.json" >"${go_temp_directory}/paths" || return 1
         while IFS= read -r go_path; do
             go_path_directory="$(go_local_directory "${workspace_directory}" "${go_path}")" || return 1
+            go_require_repository_directory "${git_root}" "${go_path_directory}" || return 1
             input_directory="$(go_common_directory "${input_directory}" "${go_path_directory}")"
         done <"${go_temp_directory}/paths"
         jq -r '.Use[]?.DiskPath' "${go_temp_directory}/work.json" >"${go_temp_directory}/uses" || return 1
@@ -312,10 +333,12 @@ update_go_modules() (
             "${go_temp_directory}/mod.json" >"${go_temp_directory}/paths" || return 1
         while IFS= read -r go_path; do
             go_path_directory="$(go_local_directory "${go_module_directory}" "${go_path}")" || return 1
+            go_require_repository_directory "${git_root}" "${go_path_directory}" || return 1
             input_directory="$(go_common_directory "${input_directory}" "${go_path_directory}")"
         done <"${go_temp_directory}/paths"
     done <"${go_temp_directory}/modules"
 
+    go_require_repository_directory "${git_root}" "${input_directory}" || return 1
     if [ "${input_directory}" = '/' ]; then
         printf 'Go workspace and local replacements require copying the filesystem root; refusing to continue.\n' >&2
         return 1
