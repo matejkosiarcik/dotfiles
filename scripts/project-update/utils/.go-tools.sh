@@ -228,7 +228,7 @@ go_local_directory() (
     # shellcheck disable=SC2086
     set -- ${local_path}
     IFS="${old_ifs}"
-    for local_part do
+    for local_part; do
         case "${local_part}" in
         '' | .) ;;
         ..) local_directory="$(dirname "${local_directory}")" ;;
