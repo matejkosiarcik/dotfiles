@@ -116,13 +116,15 @@ resolve_swift_version() {
     printf '%s\n' 'latest'
 }
 
-update_swift_dependencies() {
+update_swift_dependencies() (
     package_file="${1}"
     update_target="${2}"
 
     printf '# Updating Swift package file at %s\n' "${package_file}" >&2
 
     package_directory="$(cd "$(dirname "${package_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${package_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${package_directory}")"
     package_resolved_path="${package_directory}/Package.resolved"
     swift_version="$(resolve_swift_version "${package_directory}")"
 
@@ -132,9 +134,15 @@ update_swift_dependencies() {
         touch "${package_resolved_path}"
     fi
 
+    swift_output_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${swift_output_directory}"' 0
+    trap 'exit 1' HUP INT TERM
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${package_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${package_resolved_path},dst=/output-Package.resolved" \
+        --mount "type=bind,src=${swift_output_directory},dst=/extra-output" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "swift:${swift_version}" \
@@ -142,7 +150,7 @@ update_swift_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
@@ -154,10 +162,18 @@ update_swift_dependencies() {
 
             swift package resolve
 
-            cat "./Package.resolved" >"/input/Package.resolved"
-            if [ -f ".swiftpm/configuration/Package.resolved" ]; then
-                mkdir -p "/input/.swiftpm/configuration"
-                cat ".swiftpm/configuration/Package.resolved" >"/input/.swiftpm/configuration/Package.resolved"
+            if [ -f "./Package.resolved" ]; then
+                cat "./Package.resolved" >"/output-Package.resolved"
+            else
+                true >"/output-Package.resolved"
             fi
-        '
-}
+            if [ -f ".swiftpm/configuration/Package.resolved" ]; then
+                cat ".swiftpm/configuration/Package.resolved" >"/extra-output/Package.resolved"
+            fi
+        ' || return 1
+
+    if [ -f "${swift_output_directory}/Package.resolved" ]; then
+        mkdir -p "${package_directory}/.swiftpm/configuration"
+        cat "${swift_output_directory}/Package.resolved" >"${package_directory}/.swiftpm/configuration/Package.resolved"
+    fi
+)

@@ -349,15 +349,14 @@ dart_workspace_directory() {
     fi
 }
 
-update_dart_dependencies() {
+update_dart_dependencies() (
     pubspec_file="${1}"
     update_target="${2}"
 
     printf '# Updating Dart / Flutter package file at %s\n' "${pubspec_file}" >&2
 
     project_directory="$(cd "$(dirname "${pubspec_file}")" && pwd -P)"
-    workspace_directory="$(dart_workspace_directory "${project_directory}")"
-    pubspec_lock_path="${project_directory}/pubspec.lock"
+    workspace_directory="$(project_update_repository_root "${project_directory}")" || return 1
 
     if [ "${workspace_directory}" = "${project_directory}" ]; then
         project_path='.'
@@ -383,14 +382,13 @@ update_dart_dependencies() {
         return
     fi
 
-    if [ ! -e "${pubspec_lock_path}" ]; then
-        touch "${pubspec_lock_path}"
-    fi
-
+    dart_output_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${dart_output_directory}"' 0
+    trap 'exit 1' HUP INT TERM
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
-        --env "INPUT_PROJECT_DIRECTORY=/input/${project_path}" \
+        --mount "type=bind,src=${workspace_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${dart_output_directory},dst=/output" \
         --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --env "DART_COMMAND=${dart_command}" \
@@ -416,7 +414,26 @@ update_dart_dependencies() {
                 ;;
             esac
 
-            cat "./pubspec.yaml" >"${INPUT_PROJECT_DIRECTORY}/pubspec.yaml"
-            cat "./pubspec.lock" >"${INPUT_PROJECT_DIRECTORY}/pubspec.lock"
-        '
-}
+            lock_directory="$(pwd -P)"
+            while [ ! -f "${lock_directory}/pubspec.lock" ] && [ "${lock_directory}" != "/work" ]; do
+                lock_directory="$(dirname "${lock_directory}")"
+            done
+            if [ ! -f "${lock_directory}/pubspec.lock" ]; then
+                printf "Unable to find generated pubspec.lock for %s\n" "${PROJECT_DIRECTORY}" >&2
+                exit 1
+            fi
+            if [ "${lock_directory}" = "/work" ]; then
+                printf ".\n" >"/output/lock-directory"
+            else
+                printf "%s\n" "${lock_directory#/work/}" >"/output/lock-directory"
+            fi
+            cat "./pubspec.yaml" >"/output/pubspec.yaml"
+            cat "${lock_directory}/pubspec.lock" >"/output/pubspec.lock"
+        ' || return 1
+
+    IFS= read -r dart_lock_directory <"${dart_output_directory}/lock-directory"
+    dart_lock_directory="$(cd "${workspace_directory}/${dart_lock_directory}" && pwd -P)" || return 1
+    project_update_repository_root "${dart_lock_directory}" >/dev/null || return 1
+    cat "${dart_output_directory}/pubspec.yaml" >"${project_directory}/pubspec.yaml"
+    cat "${dart_output_directory}/pubspec.lock" >"${dart_lock_directory}/pubspec.lock"
+)

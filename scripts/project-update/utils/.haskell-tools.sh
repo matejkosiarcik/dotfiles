@@ -223,7 +223,10 @@ update_haskell_cabal_dependencies() {
     cabal_file="${1}"
     update_target="${2}"
     package_directory="$(cd "$(dirname "${cabal_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${package_directory}")" || return 1
     workspace_directory="$(haskell_workspace_directory "${package_directory}")"
+    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
+    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
     freeze_file_path="${workspace_directory}/cabal.project.freeze"
     haskell_version="$(resolve_haskell_version "${package_directory}")"
 
@@ -236,7 +239,9 @@ update_haskell_cabal_dependencies() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${freeze_file_path},dst=/output-cabal.project.freeze" \
+        --env "PROJECT_DIRECTORY=/work/${workspace_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
@@ -244,7 +249,7 @@ update_haskell_cabal_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
@@ -256,7 +261,7 @@ update_haskell_cabal_dependencies() {
 
             cabal freeze
 
-            cat "./cabal.project.freeze" >"/input/cabal.project.freeze"
+            cat "./cabal.project.freeze" >"/output-cabal.project.freeze"
         '
 }
 
@@ -264,6 +269,8 @@ update_haskell_stack_dependencies() {
     stack_file="${1}"
     update_target="${2}"
     stack_directory="$(cd "$(dirname "${stack_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${stack_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${stack_directory}")"
     stack_lock_path="${stack_directory}/stack.yaml.lock"
     haskell_version="$(resolve_haskell_version "${stack_directory}")"
 
@@ -276,7 +283,9 @@ update_haskell_stack_dependencies() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${stack_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${stack_lock_path},dst=/output-stack.yaml.lock" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
@@ -284,7 +293,7 @@ update_haskell_stack_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
@@ -296,6 +305,6 @@ update_haskell_stack_dependencies() {
 
             stack config build-files
 
-            cat "./stack.yaml.lock" >"/input/stack.yaml.lock"
+            cat "./stack.yaml.lock" >"/output-stack.yaml.lock"
         '
 }

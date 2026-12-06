@@ -157,6 +157,8 @@ update_composer_dependencies() {
     composer_file="${1}"
     update_target="${2}"
     composer_directory="$(cd "$(dirname "${composer_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${composer_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${composer_directory}")"
     composer_lock_path="${composer_directory}/composer.lock"
     php_version="$(resolve_php_version "${composer_directory}")"
     has_composer_lock='false'
@@ -186,8 +188,11 @@ update_composer_dependencies() {
 
         # shellcheck disable=SC2016
         run_update_command docker run --rm \
-            --mount "type=bind,src=${composer_directory},dst=/input,readonly=false" \
+            --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+            --mount "type=bind,src=${composer_directory}/composer.json,dst=/output-composer.json" \
+            --mount "type=bind,src=${composer_lock_path},dst=/output-composer.lock" \
             --mount "type=bind,src=${composer_tmpdir},dst=/composer,readonly=true" \
+            --env "PROJECT_DIRECTORY=/work/${project_path}" \
             --env "HAS_COMPOSER_LOCK=${has_composer_lock}" \
             --env "UPDATE_TARGET=${update_target}" \
             --env COMPOSER_ALLOW_SUPERUSER='1' \
@@ -200,7 +205,11 @@ update_composer_dependencies() {
 
                 mkdir -p "/work"
                 cp -R "/input/." "/work/"
-                cd "/work"
+                cd "${PROJECT_DIRECTORY}"
+
+                if [ "${HAS_COMPOSER_LOCK}" = "false" ]; then
+                    rm -f "./composer.lock"
+                fi
 
                 if [ "${UPDATE_TARGET}" = "major" ]; then
                     if [ "${HAS_COMPOSER_LOCK}" = "true" ]; then
@@ -249,8 +258,8 @@ update_composer_dependencies() {
                     composer update --lock --no-install --no-interaction --no-scripts
                 fi
 
-                cat "./composer.json" >"/input/composer.json"
-                cat "./composer.lock" >"/input/composer.lock"
+                cat "./composer.json" >"/output-composer.json"
+                cat "./composer.lock" >"/output-composer.lock"
             '
     )
 }

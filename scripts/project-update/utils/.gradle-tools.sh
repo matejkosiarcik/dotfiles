@@ -381,7 +381,7 @@ gradle_docker_image() {
     fi
 }
 
-update_gradle_dependencies() {
+update_gradle_dependencies() (
     gradle_file="${1}"
     update_target="${2}"
     project_directory="$(cd "$(dirname "${gradle_file}")" && pwd -P)"
@@ -391,6 +391,9 @@ update_gradle_dependencies() {
     fi
 
     workspace_directory="$(gradle_workspace_directory "${project_directory}")"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
+    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
+    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
     gradle_lock_path="${workspace_directory}/gradle.lockfile"
     gradle_version="$(resolve_gradle_version "${workspace_directory}")"
     java_version="$(resolve_java_version "${workspace_directory}")"
@@ -422,10 +425,15 @@ update_gradle_dependencies() {
         touch "${gradle_lock_path}"
     fi
 
+    gradle_output_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${gradle_output_directory}"' 0
+    trap 'exit 1' HUP INT TERM
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
         --user '0:0' \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${gradle_output_directory},dst=/output" \
+        --env "WORKSPACE_DIRECTORY=/work/${workspace_path}" \
         --env "GRADLE_COMMAND=${gradle_command}" \
         --env "GRADLE_USER_HOME=/tmp/gradle" \
         --env "UPDATE_TARGET=${update_target}" \
@@ -435,7 +443,7 @@ update_gradle_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${WORKSPACE_DIRECTORY}"
 
             if [ ! -s "./gradle.lockfile" ]; then
                 rm -f "./gradle.lockfile"
@@ -443,10 +451,17 @@ update_gradle_dependencies() {
 
             "${GRADLE_COMMAND}" dependencies --write-locks --no-daemon
 
-            find "/work" -type f -name "*.lockfile" -print | while IFS= read -r updated_file; do
-                relative_path="${updated_file#/work/}"
-                mkdir -p "$(dirname "/input/${relative_path}")"
-                cat "${updated_file}" >"/input/${relative_path}"
+            find . -type f -name "*.lockfile" -print | while IFS= read -r updated_file; do
+                mkdir -p "/output/$(dirname "${updated_file}")"
+                cat "${updated_file}" >"/output/${updated_file}"
             done
-        '
-}
+        ' || return 1
+
+    find "${gradle_output_directory}" -type f -name '*.lockfile' -print | while IFS= read -r updated_file; do
+        relative_path="${updated_file#"${gradle_output_directory}/"}"
+        if ! cmp -s "${updated_file}" "${workspace_directory}/${relative_path}"; then
+            mkdir -p "$(dirname "${workspace_directory}/${relative_path}")"
+            cat "${updated_file}" >"${workspace_directory}/${relative_path}"
+        fi
+    done
+)

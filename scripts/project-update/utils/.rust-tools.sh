@@ -207,23 +207,22 @@ resolve_rust_version() {
     printf '%s\n' 'latest'
 }
 
-update_rust_dependencies() {
+update_rust_dependencies() (
     cargo_file="${1}"
     update_target="${2}"
 
     printf '# Updating cargo file at %s\n' "${cargo_file}" >&2
 
     project_directory="$(cd "$(dirname "${cargo_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
     workspace_directory="$(rust_workspace_directory "${project_directory}")"
+    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
     cargo_lock_path="${workspace_directory}/Cargo.lock"
     rust_version="$(resolve_rust_version "${project_directory}")"
     cargo_edit_version="$(sed -nE 's/^cargo-edit = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "${source_dir}/container-dependencies/cargo-edit/Cargo.toml")"
 
-    if [ "${workspace_directory}" = "${project_directory}" ]; then
-        project_path='.'
-    else
-        project_path="${project_directory#"${workspace_directory}/"}"
-    fi
+    project_path="$(project_update_relative_directory "${repository_directory}" "${project_directory}")"
+    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
 
     printf '# Resolved Rust version %s for %s\n' "${rust_version}" "${cargo_file}" >&2
 
@@ -236,11 +235,16 @@ update_rust_dependencies() {
         return 1
     fi
 
+    rust_output_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${rust_output_directory}"' 0
+    trap 'exit 1' HUP INT TERM
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${rust_output_directory},dst=/output" \
         --mount "type=bind,src=${source_dir}/container-dependencies/cargo-edit,dst=/deps/cargo-edit,readonly" \
         --env "PROJECT_DIRECTORY=/work/${project_path}" \
+        --env "WORKSPACE_DIRECTORY=/work/${workspace_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --env "CARGO_EDIT_VERSION=${cargo_edit_version}" \
         --entrypoint '/bin/sh' \
@@ -268,9 +272,17 @@ update_rust_dependencies() {
 
             cargo update
 
-            find "/work" -type f \( -name "Cargo.toml" -o -name "Cargo.lock" \) -print | while IFS= read -r updated_file; do
-                relative_path="${updated_file#/work/}"
-                cat "${updated_file}" >"/input/${relative_path}"
+            cd "${WORKSPACE_DIRECTORY}"
+            find . -type f \( -name "Cargo.toml" -o -name "Cargo.lock" \) -print | while IFS= read -r updated_file; do
+                mkdir -p "/output/$(dirname "${updated_file}")"
+                cat "${updated_file}" >"/output/${updated_file}"
             done
-        '
-}
+        ' || return 1
+
+    find "${rust_output_directory}" -type f \( -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print | while IFS= read -r updated_file; do
+        relative_path="${updated_file#"${rust_output_directory}/"}"
+        if ! cmp -s "${updated_file}" "${workspace_directory}/${relative_path}"; then
+            cat "${updated_file}" >"${workspace_directory}/${relative_path}"
+        fi
+    done
+)

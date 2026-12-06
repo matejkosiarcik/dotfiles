@@ -226,16 +226,18 @@ update_python_requirements() {
     printf '# Updating pip requirements file at %s\n' "${requirements_file}" >&2
 
     requirements_directory="$(cd "$(dirname "${requirements_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${requirements_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${requirements_directory}")"
     requirements_path="${requirements_directory}/$(basename "${requirements_file}")"
     python_version="$(resolve_python_version "${requirements_directory}")"
 
     case "${requirements_file}" in
     *.in)
-        requirements_docker_filename='requirements.in'
+        requirements_docker_filename="$(basename "${requirements_file}")"
         lockfile="${requirements_file%.in}.txt"
         ;;
     *.txt)
-        requirements_docker_filename='requirements.txt'
+        requirements_docker_filename="$(basename "${requirements_file}")"
         lockfile=''
         ;;
     *)
@@ -249,9 +251,11 @@ update_python_requirements() {
     if [ "${update_target}" != 'lock' ]; then
         # shellcheck disable=SC2016
         run_update_command docker run --rm \
-            --mount "type=bind,src=${requirements_path},dst=/input/${requirements_docker_filename},readonly=false" \
+            --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+            --mount "type=bind,src=${requirements_path},dst=/output-requirements" \
             --mount "type=bind,src=${source_dir}/container-dependencies/pur,dst=/deps/pur,readonly" \
             --env "REQUIREMENTS_FILE=${requirements_docker_filename}" \
+            --env "PROJECT_DIRECTORY=/work/${project_path}" \
             --env "UPDATE_TARGET=${update_target}" \
             --entrypoint '/bin/sh' \
             "python:${python_version}" \
@@ -262,8 +266,8 @@ update_python_requirements() {
                 python -m pip install --quiet --disable-pip-version-check --require-hashes --requirement "/deps/pur/requirements.txt"
 
                 mkdir "/work"
-                cp "/input/${REQUIREMENTS_FILE}" "/work/${REQUIREMENTS_FILE}"
-                cd "/work"
+                cp -R "/input/." "/work/"
+                cd "${PROJECT_DIRECTORY}"
 
                 case "${UPDATE_TARGET}" in
                 major)
@@ -274,7 +278,7 @@ update_python_requirements() {
                     ;;
                 esac
 
-                cat "${REQUIREMENTS_FILE}" >"/input/${REQUIREMENTS_FILE}"
+                cat "${REQUIREMENTS_FILE}" >"/output-requirements"
             '
     fi
 
@@ -287,9 +291,12 @@ update_python_requirements() {
 
         # shellcheck disable=SC2016
         run_update_command docker run --rm \
-            --mount "type=bind,src=${requirements_path},dst=/input/requirements.in,readonly=false" \
-            --mount "type=bind,src=${lockfile_path},dst=/input/requirements.txt,readonly=false" \
+            --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+            --mount "type=bind,src=${lockfile_path},dst=/output-requirements.txt" \
             --mount "type=bind,src=${source_dir}/container-dependencies/pip-tools,dst=/deps/pip-tools,readonly" \
+            --env "REQUIREMENTS_FILE=${requirements_docker_filename}" \
+            --env "LOCKFILE=$(basename "${lockfile}")" \
+            --env "PROJECT_DIRECTORY=/work/${project_path}" \
             --entrypoint '/bin/sh' \
             "python:${python_version}" \
             -c '
@@ -299,12 +306,13 @@ update_python_requirements() {
                 python -m pip install --quiet --disable-pip-version-check --require-hashes --requirement "/deps/pip-tools/requirements.txt"
 
                 mkdir -p "/work"
-                cp "/input/requirements.in" "/input/requirements.txt" "/work/"
-                cd "/work"
+                cp -R "/input/." "/work/"
+                cd "${PROJECT_DIRECTORY}"
 
-                pip-compile --generate-hashes --strip-extras --allow-unsafe --output-file="./requirements.txt" "./requirements.in"
+                pip-compile --generate-hashes --strip-extras --allow-unsafe --output-file="./${LOCKFILE}" "./${REQUIREMENTS_FILE}"
+                python "/deps/pip-tools/normalize-local-paths.py" "/work" "./${LOCKFILE}"
 
-                cat "./requirements.txt" >"/input/requirements.txt"
+                cat "./${LOCKFILE}" >"/output-requirements.txt"
             '
     fi
 }
@@ -313,6 +321,8 @@ update_python_pipfile() {
     pipfile="${1}"
     update_target="${2}"
     pipfile_directory="$(cd "$(dirname "${pipfile}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${pipfile_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${pipfile_directory}")"
     pipfile_lock_path="${pipfile_directory}/Pipfile.lock"
     python_version="$(resolve_python_version "${pipfile_directory}")"
 
@@ -325,8 +335,11 @@ update_python_pipfile() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${pipfile_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${pipfile_directory}/Pipfile,dst=/output-Pipfile" \
+        --mount "type=bind,src=${pipfile_lock_path},dst=/output-Pipfile.lock" \
         --mount "type=bind,src=${source_dir}/container-dependencies/pipenv,dst=/deps/pipenv,readonly" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "python:${python_version}" \
@@ -338,7 +351,7 @@ update_python_pipfile() {
 
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             export PIPENV_NOSPIN=1
             export PIPENV_VENV_IN_PROJECT=1
@@ -353,7 +366,7 @@ update_python_pipfile() {
                 ;;
             esac
 
-            cat "./Pipfile" >"/input/Pipfile"
-            cat "./Pipfile.lock" >"/input/Pipfile.lock"
+            cat "./Pipfile" >"/output-Pipfile"
+            cat "./Pipfile.lock" >"/output-Pipfile.lock"
         '
 }

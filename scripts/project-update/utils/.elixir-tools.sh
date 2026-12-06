@@ -151,6 +151,8 @@ update_elixir_dependencies() {
     mix_file="${1}"
     update_target="${2}"
     project_directory="$(cd "$(dirname "${mix_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${project_directory}")"
     mix_lock_path="${project_directory}/mix.lock"
     elixir_version="$(resolve_elixir_version "${project_directory}")"
 
@@ -163,7 +165,9 @@ update_elixir_dependencies() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${project_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${mix_lock_path},dst=/output-mix.lock" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "elixir:${elixir_version}" \
@@ -171,7 +175,7 @@ update_elixir_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             if [ ! -s "./mix.lock" ]; then
                 rm -f "./mix.lock"
@@ -190,7 +194,7 @@ update_elixir_dependencies() {
             esac
 
             if [ -f "./mix.lock" ]; then
-                cat "./mix.lock" >"/input/mix.lock"
+                cat "./mix.lock" >"/output-mix.lock"
             fi
         '
 }

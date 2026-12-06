@@ -194,6 +194,8 @@ update_ruby_dependencies() {
     printf '# Updating Gemfile file at %s\n' "${gemfile}" >&2
 
     directory="$(cd "$(dirname "${gemfile}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${directory}")"
     gemfile_path="${directory}/Gemfile"
     lockfile_path="${directory}/Gemfile.lock"
     ruby_version="$(resolve_ruby_version "${directory}")"
@@ -206,22 +208,24 @@ update_ruby_dependencies() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${gemfile_path},dst=/input/Gemfile,readonly=false" \
-        --mount "type=bind,src=${lockfile_path},dst=/input/Gemfile.lock,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${gemfile_path},dst=/output-Gemfile" \
+        --mount "type=bind,src=${lockfile_path},dst=/output-Gemfile.lock" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "ruby:${ruby_version}" \
         -c '
             set -euf
             mkdir -p "/work" "/bundle"
-            cp "/input/Gemfile" "/input/Gemfile.lock" "/work/"
-            cd "/work"
+            cp -R "/input/." "/work/"
+            cd "${PROJECT_DIRECTORY}"
 
             export BUNDLE_DISABLE_SHARED_GEMS="true"
             export BUNDLE_FROZEN="false"
             export BUNDLE_PATH__SYSTEM="false"
             export BUNDLE_PATH="/bundle"
-            export BUNDLE_GEMFILE="/work/Gemfile"
+            export BUNDLE_GEMFILE="${PROJECT_DIRECTORY}/Gemfile"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
@@ -234,7 +238,7 @@ update_ruby_dependencies() {
 
             bundle lock --normalize-platforms
 
-            cat "./Gemfile" >"/input/Gemfile"
-            cat "./Gemfile.lock" >"/input/Gemfile.lock"
+            cat "./Gemfile" >"/output-Gemfile"
+            cat "./Gemfile.lock" >"/output-Gemfile.lock"
         '
 }

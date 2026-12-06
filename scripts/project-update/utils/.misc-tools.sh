@@ -1,6 +1,34 @@
 #!/bin/sh
 set -euf
 
+project_update_repository_root() (
+    project_directory="${1}"
+    if ! repository_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        printf 'Cannot update local dependencies: the current directory is not inside a Git repository.\n' >&2
+        return 1
+    fi
+    repository_root="$(cd "${repository_root}" && pwd -P)" || return 1
+    if [ "${repository_root}" = '/' ]; then
+        printf 'Cannot update local dependencies: refusing to copy the filesystem root.\n' >&2
+        return 1
+    fi
+    case "${project_directory}/" in
+    "${repository_root%/}/"*) printf '%s\n' "${repository_root}" ;;
+    *)
+        printf 'Cannot update local dependencies: project directory %s is outside the current Git repository %s.\n' "${project_directory}" "${repository_root}" >&2
+        return 1
+        ;;
+    esac
+)
+
+project_update_relative_directory() (
+    if [ "${1}" = "${2}" ]; then
+        printf '.\n'
+    else
+        printf '%s\n' "${2#"${1}/"}"
+    fi
+)
+
 run_update_command() (
     update_command_name="${1}"
     if [ "${#}" -gt 1 ]; then

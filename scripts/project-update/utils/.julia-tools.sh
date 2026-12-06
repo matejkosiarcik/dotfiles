@@ -199,6 +199,8 @@ update_julia_dependencies() {
     project_file="${1}"
     update_target="${2}"
     project_directory="$(cd "$(dirname "${project_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${project_directory}")"
     julia_version="$(resolve_julia_version "${project_directory}")"
     manifest_file="$(julia_manifest_file "${project_directory}" "${project_file}" "${julia_version}")"
     manifest_path="${project_directory}/${manifest_file}"
@@ -212,7 +214,9 @@ update_julia_dependencies() {
 
     # shellcheck disable=SC2016
     run_update_command docker run --rm \
-        --mount "type=bind,src=${project_directory},dst=/input,readonly=false" \
+        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
+        --mount "type=bind,src=${manifest_path},dst=/output-manifest" \
+        --env "PROJECT_DIRECTORY=/work/${project_path}" \
         --env "MANIFEST_FILE=${manifest_file}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
@@ -221,7 +225,7 @@ update_julia_dependencies() {
             set -euf
             mkdir -p "/work"
             cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             if [ ! -s "./${MANIFEST_FILE}" ]; then
                 rm -f "./${MANIFEST_FILE}"
@@ -229,21 +233,21 @@ update_julia_dependencies() {
 
             case "${UPDATE_TARGET}" in
             major)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MAJOR)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MAJOR)"
                 ;;
             minor)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MINOR)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MINOR)"
                 ;;
             patch)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_PATCH)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_PATCH)"
                 ;;
             lock)
-                julia --project="/work" -e "using Pkg; Pkg.resolve()"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.resolve()"
                 ;;
             esac
 
             if [ -f "./${MANIFEST_FILE}" ]; then
-                cat "./${MANIFEST_FILE}" >"/input/${MANIFEST_FILE}"
+                cat "./${MANIFEST_FILE}" >"/output-manifest"
             fi
         '
 }
