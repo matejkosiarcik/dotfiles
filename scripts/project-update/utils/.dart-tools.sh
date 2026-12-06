@@ -41,66 +41,6 @@ normalize_flutter_version() {
     fi
 }
 
-dart_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "dart") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-flutter_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "flutter") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-dart_version_from_mise_config() {
-    dart_tool="${2}"
-    awk -F '=' -v dart_tool="${dart_tool}" '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ "^[[:space:]]*\\[tools\\." dart_tool "\\][[:space:]]*$") {
-                section = dart_tool
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == dart_tool) || (section == dart_tool && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 flutter_version_from_fvm_config() {
     awk '
         /"flutter"[[:space:]]*:|"flutterSdkVersion"[[:space:]]*:/ {
@@ -182,12 +122,12 @@ is_flutter_project() {
                 return 0
             fi
 
-            if [ -f "${version_directory}/.tool-versions" ] && [ -n "$(flutter_version_from_tool_versions "${version_directory}/.tool-versions")" ]; then
+            if [ -f "${version_directory}/.tool-versions" ] && [ -n "$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" flutter)" ]; then
                 return 0
             fi
 
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
-                if [ -f "${version_directory}/${mise_file}" ] && [ -n "$(dart_version_from_mise_config "${version_directory}/${mise_file}" 'flutter')" ]; then
+                if [ -f "${version_directory}/${mise_file}" ] && [ -n "$(project_update_version_from_mise_config "${version_directory}/${mise_file}" 'flutter')" ]; then
                     return 0
                 fi
             done
@@ -225,7 +165,7 @@ resolve_dart_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(dart_version_from_mise_config "${version_directory}/${mise_file}" 'dart')"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" 'dart')"
                     version="$(normalize_dart_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -237,7 +177,7 @@ resolve_dart_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(dart_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" dart)"
                 version="$(normalize_dart_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -290,7 +230,7 @@ resolve_flutter_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(dart_version_from_mise_config "${version_directory}/${mise_file}" 'flutter')"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" 'flutter')"
                     version="$(normalize_flutter_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -302,7 +242,7 @@ resolve_flutter_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(flutter_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" flutter)"
                 version="$(normalize_flutter_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -329,16 +269,6 @@ resolve_flutter_version() {
     done
 
     printf '%s\n' 'stable'
-}
-
-dart_workspace_directory() {
-    project_directory="${1}"
-
-    if git -C "${project_directory}" rev-parse --show-toplevel >/dev/null 2>&1; then
-        git -C "${project_directory}" rev-parse --show-toplevel
-    else
-        printf '%s\n' "${project_directory}"
-    fi
 }
 
 update_dart_dependencies() (

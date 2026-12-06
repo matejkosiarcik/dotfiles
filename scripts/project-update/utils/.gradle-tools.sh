@@ -23,53 +23,6 @@ normalize_gradle_version() {
     fi
 }
 
-gradle_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "gradle") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-gradle_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.gradle\][[:space:]]*$/) {
-                section = "gradle"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "gradle") || (section == "gradle" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 gradle_version_from_wrapper_file() {
     sed -n -E 's~.*gradle-([0-9]+(\.[0-9]+){1,2})-(bin|all)\.zip.*~\1~p' <"${1}"
 }
@@ -100,53 +53,6 @@ normalize_java_version() {
     if is_java_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-java_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "java" || $1 == "temurin" || $1 == "corretto" || $1 == "zulu") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-java_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(java|temurin|corretto|zulu)\][[:space:]]*$/) {
-                section = "java"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "java" || key == "temurin" || key == "corretto" || key == "zulu")) || (section == "java" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 java_version_from_sdkman_config() {
@@ -231,7 +137,7 @@ resolve_gradle_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(gradle_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" gradle)"
                     version="$(normalize_gradle_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -243,7 +149,7 @@ resolve_gradle_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(gradle_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" gradle)"
                 version="$(normalize_gradle_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -304,7 +210,7 @@ resolve_java_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(java_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" java temurin corretto zulu)"
                     version="$(normalize_java_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -316,7 +222,7 @@ resolve_java_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(java_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" java temurin corretto zulu)"
                 version="$(normalize_java_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"

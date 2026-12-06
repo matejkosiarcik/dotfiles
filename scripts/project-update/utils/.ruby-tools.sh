@@ -19,53 +19,6 @@ normalize_ruby_version() {
     fi
 }
 
-ruby_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "ruby") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-ruby_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.ruby\][[:space:]]*$/) {
-                section = "ruby"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "ruby") || (section == "ruby" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 ruby_version_from_gemfile() {
     awk '
         {
@@ -126,7 +79,7 @@ resolve_ruby_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(ruby_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" ruby)"
                     version="$(normalize_ruby_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -138,7 +91,7 @@ resolve_ruby_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(ruby_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" ruby)"
                 version="$(normalize_ruby_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"

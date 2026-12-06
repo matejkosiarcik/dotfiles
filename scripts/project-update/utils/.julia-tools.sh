@@ -19,53 +19,6 @@ normalize_julia_version() {
     fi
 }
 
-julia_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "julia") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-julia_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.julia\][[:space:]]*$/) {
-                section = "julia"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "julia") || (section == "julia" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 julia_version_from_project_file() {
     awk -F '=' '
         function trim(value) {
@@ -143,7 +96,7 @@ resolve_julia_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(julia_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" julia)"
                     version="$(normalize_julia_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -155,7 +108,7 @@ resolve_julia_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(julia_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" julia)"
                 version="$(normalize_julia_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"

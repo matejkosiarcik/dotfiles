@@ -13,6 +13,76 @@ project_update_numeric_version_from_file() {
     sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[0-9]+(\.[0-9]+){0,2}$/{ p; q; }' <"${1}"
 }
 
+project_update_version_from_tool_versions() (
+    version_file="${1}"
+    shift
+    awk -v tool_names="$*" '
+        BEGIN { count = split(tool_names, tools, " ") }
+        {
+            sub(/[[:space:]]*#.*/, "")
+            for (i = 1; i <= count; i++) {
+                if ($1 == tools[i]) {
+                    print $2
+                    exit
+                }
+            }
+        }
+    ' "${version_file}"
+)
+
+project_update_version_from_mise_config() (
+    version_file="${1}"
+    shift
+    awk -F '=' -v tool_names="$*" '
+        BEGIN { count = split(tool_names, tools, " ") }
+
+        function trim(value) {
+            sub(/^[[:space:]]+/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            return value
+        }
+
+        function is_tool(value, i) {
+            for (i = 1; i <= count; i++) {
+                if (value == tools[i]) {
+                    return 1
+                }
+            }
+            return 0
+        }
+
+        {
+            line = $0
+            sub(/[[:space:]]*#.*/, "", line)
+            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
+                section = "tools"
+                next
+            }
+            if (line ~ /^[[:space:]]*\[tools\.[^][]+\][[:space:]]*$/) {
+                section_tool = line
+                sub(/^[[:space:]]*\[tools\./, "", section_tool)
+                sub(/\][[:space:]]*$/, "", section_tool)
+                if (is_tool(section_tool)) {
+                    section = "tool"
+                    next
+                }
+            }
+            if (line ~ /^[[:space:]]*\[/) {
+                section = ""
+                next
+            }
+
+            key = trim($1)
+            value = trim($2)
+            gsub(/^[\"\047]|[\"\047]$/, "", value)
+            if ((section == "tools" && is_tool(key)) || (section == "tool" && key == "version")) {
+                print value
+                exit
+            }
+        }
+    ' "${version_file}"
+)
+
 project_update_repository_root() (
     project_directory="${1}"
     if ! repository_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then

@@ -19,53 +19,6 @@ normalize_haskell_version() {
     fi
 }
 
-haskell_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "ghc" || $1 == "haskell") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-haskell_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(ghc|haskell)\][[:space:]]*$/) {
-                section = "haskell"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "ghc" || key == "haskell")) || (section == "haskell" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 haskell_version_from_cabal_project() {
     sed -n -E '/^[[:space:]]*with-compiler:[[:space:]]*/ { s~.*ghc-([0-9]+(\.[0-9]+){0,2}).*~\1~p; q; }' <"${1}"
 }
@@ -144,7 +97,7 @@ resolve_haskell_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(haskell_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" ghc haskell)"
                     version="$(normalize_haskell_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -156,7 +109,7 @@ resolve_haskell_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(haskell_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" ghc haskell)"
                 version="$(normalize_haskell_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
