@@ -195,7 +195,10 @@ update_rust_dependencies() (
     case "${rust_workspace_path}" in
     /workdir) workspace_directory="${repository_directory}" ;;
     /workdir/*) workspace_directory="${repository_directory}/${rust_workspace_path#/workdir/}" ;;
-    *) printf 'Cargo workspace is outside the Git repository: %s\n' "${rust_workspace_path}" >&2; return 1 ;;
+    *)
+        printf 'Cargo workspace is outside the Git repository: %s\n' "${rust_workspace_path}" >&2
+        return 1
+        ;;
     esac
     cargo_lock_path="${workspace_directory}/Cargo.lock"
     if [ ! -e "${cargo_lock_path}" ]; then
@@ -205,7 +208,10 @@ update_rust_dependencies() (
     while IFS= read -r rust_manifest; do
         case "${rust_manifest}" in
         /workdir/*) set -- "$@" "${repository_directory}/${rust_manifest#/workdir/}" ;;
-        *) printf 'Cargo workspace manifest is outside the Git repository: %s\n' "${rust_manifest}" >&2; return 1 ;;
+        *)
+            printf 'Cargo workspace manifest is outside the Git repository: %s\n' "${rust_manifest}" >&2
+            return 1
+            ;;
         esac
     done <"${rust_metadata_directory}/manifests"
 
