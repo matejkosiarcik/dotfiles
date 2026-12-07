@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_php_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_php_version() {
     version="${1}"
 
@@ -18,60 +14,9 @@ normalize_php_version() {
     *) ;;
     esac
 
-    if is_php_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-php_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-php_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "php") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-php_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.php\][[:space:]]*$/) {
-                section = "php"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "php") || (section == "php" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 php_version_from_runtime_file() {
@@ -88,7 +33,7 @@ resolve_php_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.php-version" ]; then
-                version="$(php_version_from_version_file "${version_directory}/.php-version")"
+                version="$(project_update_version_from_file "${version_directory}/.php-version")"
                 version="$(normalize_php_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -100,7 +45,7 @@ resolve_php_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(php_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" php)"
                     version="$(normalize_php_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -112,7 +57,7 @@ resolve_php_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(php_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" php)"
                 version="$(normalize_php_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -157,6 +102,8 @@ update_composer_dependencies() {
     composer_file="${1}"
     update_target="${2}"
     composer_directory="$(cd "$(dirname "${composer_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${composer_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${composer_directory}")"
     composer_lock_path="${composer_directory}/composer.lock"
     php_version="$(resolve_php_version "${composer_directory}")"
     has_composer_lock='false'
@@ -176,6 +123,7 @@ update_composer_dependencies() {
 
         # shellcheck disable=SC2016
         run_update_command docker run --rm \
+            --mount "type=bind,src=${repository_directory},dst=/workdir,readonly" \
             --mount "type=bind,src=${composer_tmpdir},dst=/output,readonly=false" \
             --entrypoint '/bin/sh' \
             'composer:2' \
@@ -185,12 +133,14 @@ update_composer_dependencies() {
             '
 
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${composer_directory},dst=/input,readonly=false" \
+        project_update_run_transaction "${repository_directory}" "${composer_directory}/composer.json" "${composer_lock_path}" -- \
             --mount "type=bind,src=${composer_tmpdir},dst=/composer,readonly=true" \
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
             --env "HAS_COMPOSER_LOCK=${has_composer_lock}" \
             --env "UPDATE_TARGET=${update_target}" \
             --env COMPOSER_ALLOW_SUPERUSER='1' \
+            --env COMPOSER_HOME='/tmp/composer-home' \
+            --env COMPOSER_CACHE_DIR='/tmp/composer-cache' \
             --entrypoint '/bin/sh' \
             "php:${php_version}" \
             -c '
@@ -198,9 +148,11 @@ update_composer_dependencies() {
                 cp "/composer/composer" "/usr/local/bin/composer"
                 chmod +x "/usr/local/bin/composer"
 
-                mkdir -p "/work"
-                cp -R "/input/." "/work/"
-                cd "/work"
+                cd "${PROJECT_DIRECTORY}"
+
+                if [ "${HAS_COMPOSER_LOCK}" = "false" ]; then
+                    printf "{}\n" >"./composer.lock"
+                fi
 
                 if [ "${UPDATE_TARGET}" = "major" ]; then
                     if [ "${HAS_COMPOSER_LOCK}" = "true" ]; then
@@ -248,9 +200,6 @@ update_composer_dependencies() {
                 elif [ "${UPDATE_TARGET}" = "lock" ]; then
                     composer update --lock --no-install --no-interaction --no-scripts
                 fi
-
-                cat "./composer.json" >"/input/composer.json"
-                cat "./composer.lock" >"/input/composer.lock"
             '
     )
 }

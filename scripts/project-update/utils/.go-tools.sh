@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_go_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_go_version() {
     version="${1}"
 
@@ -15,60 +11,9 @@ normalize_go_version() {
     *) ;;
     esac
 
-    if is_go_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-go_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-go_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "go" || $1 == "golang") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-go_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(go|golang)\][[:space:]]*$/) {
-                section = "go"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "go" || key == "golang")) || (section == "go" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 go_version_from_mod_file() {
@@ -126,7 +71,7 @@ resolve_go_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.go-version' '.golang-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(go_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_go_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -139,7 +84,7 @@ resolve_go_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(go_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" go golang)"
                     version="$(normalize_go_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -151,7 +96,7 @@ resolve_go_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(go_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" go golang)"
                 version="$(normalize_go_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -198,13 +143,15 @@ go_file_json() (
     go_file="${1}"
     go_file_kind="${2}"
     go_file_version="${3}"
+    go_root="$(project_update_repository_root "$(dirname "${go_file}")")" || return 1
+    go_relative_file="${go_file#"${go_root}/"}"
 
     docker run --rm \
-        --mount "type=bind,src=${go_file},dst=/go-input,readonly" \
+        --mount "type=bind,src=${go_root},dst=/workdir,readonly" \
         --env 'GOTOOLCHAIN=local' \
         --entrypoint go \
         "golang:${go_file_version}" \
-        "${go_file_kind}" edit -json /go-input
+        "${go_file_kind}" edit -json "/workdir/${go_relative_file}"
 )
 
 # Resolve relative paths without following symlinks: a copied symlink may
@@ -262,14 +209,17 @@ go_common_directory() (
     printf '%s\n' "${common_directory}"
 )
 
-go_relative_directory() (
-    relative_root="${1}"
-    relative_path="${2}"
-    if [ "${relative_root}" = "${relative_path}" ]; then
-        printf '.\n'
-    else
-        printf '%s\n' "${relative_path#"${relative_root}/"}"
-    fi
+go_require_repository_directory() (
+    repository_directory="${1}"
+    required_directory="${2}"
+    case "${required_directory}/" in
+    "${repository_directory%/}/"*) return 0 ;;
+    *)
+        printf 'Cannot update Go module: required directory %s is outside the current Git repository %s. Keep the Go workspace and local replacements inside the repository.\n' \
+            "${required_directory}" "${repository_directory}" >&2
+        return 1
+        ;;
+    esac
 )
 
 update_go_modules() (
@@ -278,8 +228,15 @@ update_go_modules() (
 
     printf '# Updating Go module at %s\n' "${go_mod_file}" >&2
 
+    if ! git_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        printf 'Cannot update Go module: the current directory is not inside a Git repository.\n' >&2
+        return 1
+    fi
+    git_root="$(cd "${git_root}" && pwd -P)" || return 1
     go_directory="$(cd "$(dirname "${go_mod_file}")" && pwd -P)" || return 1
+    go_require_repository_directory "${git_root}" "${go_directory}" || return 1
     workspace_directory="$(go_workspace_directory "${go_directory}")" || return 1
+    go_require_repository_directory "${git_root}" "${workspace_directory}" || return 1
     go_sum_path="${go_directory}/go.sum"
     go_version="$(resolve_go_version "${go_directory}")" || return 1
     printf '# Resolved Go version %s for %s\n' "${go_version}" "${go_mod_file}" >&2
@@ -297,6 +254,7 @@ update_go_modules() (
             "${go_temp_directory}/work.json" >"${go_temp_directory}/paths" || return 1
         while IFS= read -r go_path; do
             go_path_directory="$(go_local_directory "${workspace_directory}" "${go_path}")" || return 1
+            go_require_repository_directory "${git_root}" "${go_path_directory}" || return 1
             input_directory="$(go_common_directory "${input_directory}" "${go_path_directory}")"
         done <"${go_temp_directory}/paths"
         jq -r '.Use[]?.DiskPath' "${go_temp_directory}/work.json" >"${go_temp_directory}/uses" || return 1
@@ -312,38 +270,38 @@ update_go_modules() (
             "${go_temp_directory}/mod.json" >"${go_temp_directory}/paths" || return 1
         while IFS= read -r go_path; do
             go_path_directory="$(go_local_directory "${go_module_directory}" "${go_path}")" || return 1
+            go_require_repository_directory "${git_root}" "${go_path_directory}" || return 1
             input_directory="$(go_common_directory "${input_directory}" "${go_path_directory}")"
         done <"${go_temp_directory}/paths"
     done <"${go_temp_directory}/modules"
 
+    go_require_repository_directory "${git_root}" "${input_directory}" || return 1
     if [ "${input_directory}" = '/' ]; then
         printf 'Go workspace and local replacements require copying the filesystem root; refusing to continue.\n' >&2
         return 1
     fi
 
-    project_directory="$(go_relative_directory "${input_directory}" "${go_directory}")"
-    workspace_relative_directory="$(go_relative_directory "${input_directory}" "${workspace_directory}")"
+    project_directory="$(project_update_relative_directory "${git_root}" "${go_directory}")"
 
     if [ ! -e "${go_sum_path}" ]; then
         touch "${go_sum_path}" || return 1
     fi
 
-    true >"${go_temp_directory}/go.work.sum"
+    set -- "${go_directory}/go.mod" "${go_sum_path}"
+    if [ -f "${workspace_directory}/go.work" ]; then
+        if [ ! -e "${workspace_directory}/go.work.sum" ]; then
+            touch "${workspace_directory}/go.work.sum" || return 1
+        fi
+        set -- "$@" "${workspace_directory}/go.work.sum"
+    fi
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${input_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${go_directory}/go.mod,dst=/output-go.mod" \
-        --mount "type=bind,src=${go_sum_path},dst=/output-go.sum" \
-        --mount "type=bind,src=${go_temp_directory}/go.work.sum,dst=/output-go.work.sum" \
-        --env "PROJECT_DIRECTORY=/work/${project_directory}" \
-        --env "WORKSPACE_DIRECTORY=/work/${workspace_relative_directory}" \
+    project_update_run_transaction "${git_root}" "$@" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_directory}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "golang:${go_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
@@ -359,18 +317,5 @@ update_go_modules() (
                 ;;
             esac
 
-            cat "./go.mod" >"/output-go.mod"
-            if [ -f "./go.sum" ]; then
-                cat "./go.sum" >"/output-go.sum"
-            else
-                true >"/output-go.sum"
-            fi
-            if [ -f "${WORKSPACE_DIRECTORY}/go.work.sum" ]; then
-                cat "${WORKSPACE_DIRECTORY}/go.work.sum" >"/output-go.work.sum"
-            fi
-        ' || return 1
-
-    if [ -f "${workspace_directory}/go.work" ] && { [ -s "${go_temp_directory}/go.work.sum" ] || [ -e "${workspace_directory}/go.work.sum" ]; }; then
-        cat "${go_temp_directory}/go.work.sum" >"${workspace_directory}/go.work.sum"
-    fi
+        '
 )

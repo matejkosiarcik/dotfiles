@@ -23,57 +23,6 @@ normalize_gradle_version() {
     fi
 }
 
-gradle_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-gradle_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "gradle") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-gradle_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.gradle\][[:space:]]*$/) {
-                section = "gradle"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "gradle") || (section == "gradle" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 gradle_version_from_wrapper_file() {
     sed -n -E 's~.*gradle-([0-9]+(\.[0-9]+){1,2})-(bin|all)\.zip.*~\1~p' <"${1}"
 }
@@ -104,57 +53,6 @@ normalize_java_version() {
     if is_java_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-java_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-java_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "java" || $1 == "temurin" || $1 == "corretto" || $1 == "zulu") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-java_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(java|temurin|corretto|zulu)\][[:space:]]*$/) {
-                section = "java"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "java" || key == "temurin" || key == "corretto" || key == "zulu")) || (section == "java" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 java_version_from_sdkman_config() {
@@ -227,7 +125,7 @@ resolve_gradle_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.gradle-version" ]; then
-                version="$(gradle_version_from_version_file "${version_directory}/.gradle-version")"
+                version="$(project_update_version_from_file "${version_directory}/.gradle-version")"
                 version="$(normalize_gradle_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -239,7 +137,7 @@ resolve_gradle_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(gradle_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" gradle)"
                     version="$(normalize_gradle_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -251,7 +149,7 @@ resolve_gradle_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(gradle_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" gradle)"
                 version="$(normalize_gradle_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -288,7 +186,7 @@ resolve_java_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.java-version' '.jdk-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(java_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_java_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -312,7 +210,7 @@ resolve_java_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(java_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" java temurin corretto zulu)"
                     version="$(normalize_java_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -324,7 +222,7 @@ resolve_java_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(java_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" java temurin corretto zulu)"
                 version="$(normalize_java_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -381,7 +279,7 @@ gradle_docker_image() {
     fi
 }
 
-update_gradle_dependencies() {
+update_gradle_dependencies() (
     gradle_file="${1}"
     update_target="${2}"
     project_directory="$(cd "$(dirname "${gradle_file}")" && pwd -P)"
@@ -391,6 +289,9 @@ update_gradle_dependencies() {
     fi
 
     workspace_directory="$(gradle_workspace_directory "${project_directory}")"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
+    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
+    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
     gradle_lock_path="${workspace_directory}/gradle.lockfile"
     gradle_version="$(resolve_gradle_version "${workspace_directory}")"
     java_version="$(resolve_java_version "${workspace_directory}")"
@@ -422,10 +323,18 @@ update_gradle_dependencies() {
         touch "${gradle_lock_path}"
     fi
 
+    gradle_file_list="$(mktemp)" || return 1
+    trap 'rm -f "${gradle_file_list}"' 0
+    trap 'exit 1' HUP INT TERM
+    find "${workspace_directory}" -type f -name '*.lockfile' -print >"${gradle_file_list}" || return 1
+    set -- "${gradle_lock_path}"
+    while IFS= read -r gradle_file_path; do
+        set -- "$@" "${gradle_file_path}"
+    done <"${gradle_file_list}"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
+    project_update_run_transaction "${repository_directory}" "$@" -- \
         --user '0:0' \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+        --env "WORKSPACE_DIRECTORY=/workdir/${workspace_path}" \
         --env "GRADLE_COMMAND=${gradle_command}" \
         --env "GRADLE_USER_HOME=/tmp/gradle" \
         --env "UPDATE_TARGET=${update_target}" \
@@ -433,20 +342,8 @@ update_gradle_dependencies() {
         "${gradle_image}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${WORKSPACE_DIRECTORY}"
 
-            if [ ! -s "./gradle.lockfile" ]; then
-                rm -f "./gradle.lockfile"
-            fi
-
-            "${GRADLE_COMMAND}" dependencies --write-locks --no-daemon
-
-            find "/work" -type f -name "*.lockfile" -print | while IFS= read -r updated_file; do
-                relative_path="${updated_file#/work/}"
-                mkdir -p "$(dirname "/input/${relative_path}")"
-                cat "${updated_file}" >"/input/${relative_path}"
-            done
+            "${GRADLE_COMMAND}" dependencies --write-locks --no-daemon --project-cache-dir /tmp/gradle-project-cache
         '
-}
+)

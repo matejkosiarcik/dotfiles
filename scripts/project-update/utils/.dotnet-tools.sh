@@ -9,53 +9,6 @@ dotnet_version_from_version_file() {
     sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[0-9]+(\.[0-9]+){0,3}$/{ p; q; }' <"${1}"
 }
 
-dotnet_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "dotnet" || $1 == "dotnet-core") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-dotnet_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(dotnet|dotnet-core)\][[:space:]]*$/) {
-                section = "dotnet"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "dotnet" || key == "dotnet-core")) || (section == "dotnet" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
-}
-
 dotnet_version_from_global_json() {
     awk '
         /"sdk"[[:space:]]*:/ {
@@ -88,7 +41,7 @@ resolve_dotnet_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(dotnet_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" dotnet dotnet-core)"
                     if is_dotnet_version "${version}"; then
                         printf '%s\n' "${version}"
                         return
@@ -99,7 +52,7 @@ resolve_dotnet_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(dotnet_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" dotnet dotnet-core)"
                 if is_dotnet_version "${version}"; then
                     printf '%s\n' "${version}"
                     return
@@ -127,17 +80,7 @@ resolve_dotnet_version() {
     printf '%s\n' 'latest'
 }
 
-dotnet_workspace_directory() {
-    project_directory="${1}"
-
-    if git -C "${project_directory}" rev-parse --show-toplevel >/dev/null 2>&1; then
-        git -C "${project_directory}" rev-parse --show-toplevel
-    else
-        printf '%s\n' "${project_directory}"
-    fi
-}
-
-update_dotnet_project() {
+update_dotnet_project() (
     project_file="${1}"
     update_target="${2}"
 
@@ -145,7 +88,7 @@ update_dotnet_project() {
 
     project_directory="$(cd "$(dirname "${project_file}")" && pwd -P)"
     project_file_path="${project_directory}/$(basename "${project_file}")"
-    workspace_directory="$(dotnet_workspace_directory "${project_directory}")"
+    workspace_directory="$(project_update_repository_root "${project_directory}")" || return 1
     dotnet_version="$(resolve_dotnet_version "${project_directory}")"
 
     if [ "${workspace_directory}" = "${project_directory}" ]; then
@@ -160,31 +103,24 @@ update_dotnet_project() {
         return
     fi
 
+    dotnet_file_list="$(mktemp)" || return 1
+    trap 'rm -f "${dotnet_file_list}"' 0
+    trap 'exit 1' HUP INT TERM
+    find "${workspace_directory}" -type f \( -name 'Directory.Packages.props' -o -name 'packages.lock.json' \) -print >"${dotnet_file_list}" || return 1
+    set -- "${project_file_path}"
+    while IFS= read -r dotnet_file; do
+        set -- "$@" "${dotnet_file}"
+    done <"${dotnet_file_list}"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+    project_update_run_transaction "${workspace_directory}" "$@" -- \
         --env "PROJECT_PATH=${project_path}" \
+        --env 'MSBuildProjectExtensionsPath=/tmp/msbuild/' \
         --entrypoint '/bin/sh' \
         "mcr.microsoft.com/dotnet/sdk:${dotnet_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
+            cd "/workdir"
 
-            if dotnet package update --project "${PROJECT_PATH}"; then
-                true
-            else
-                exit_code="${?}"
-                if [ "${exit_code}" -ne 2 ]; then
-                    exit "${exit_code}"
-                fi
-            fi
-
-            cat "${PROJECT_PATH}" >"/input/${PROJECT_PATH}"
-            find "/work" -type f \( -name "Directory.Packages.props" -o -name "packages.lock.json" \) -print | while IFS= read -r updated_file; do
-                relative_path="${updated_file#/work/}"
-                cat "${updated_file}" >"/input/${relative_path}"
-            done
+            dotnet package update --project "${PROJECT_PATH}"
         '
-}
+)

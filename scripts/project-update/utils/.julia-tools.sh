@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_julia_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_julia_version() {
     version="${1}"
 
@@ -18,60 +14,9 @@ normalize_julia_version() {
     *) ;;
     esac
 
-    if is_julia_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-julia_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-julia_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "julia") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-julia_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.julia\][[:space:]]*$/) {
-                section = "julia"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && key == "julia") || (section == "julia" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 julia_version_from_project_file() {
@@ -139,7 +84,7 @@ resolve_julia_version() {
     while true; do
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.julia-version" ]; then
-                version="$(julia_version_from_version_file "${version_directory}/.julia-version")"
+                version="$(project_update_version_from_file "${version_directory}/.julia-version")"
                 version="$(normalize_julia_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -151,7 +96,7 @@ resolve_julia_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(julia_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" julia)"
                     version="$(normalize_julia_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -163,7 +108,7 @@ resolve_julia_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(julia_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" julia)"
                 version="$(normalize_julia_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -199,6 +144,8 @@ update_julia_dependencies() {
     project_file="${1}"
     update_target="${2}"
     project_directory="$(cd "$(dirname "${project_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${project_directory}")"
     julia_version="$(resolve_julia_version "${project_directory}")"
     manifest_file="$(julia_manifest_file "${project_directory}" "${project_file}" "${julia_version}")"
     manifest_path="${project_directory}/${manifest_file}"
@@ -211,39 +158,30 @@ update_julia_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${project_directory},dst=/input,readonly=false" \
+    project_update_run_transaction "${repository_directory}" "${manifest_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'JULIA_DEPOT_PATH=/tmp/julia-depot' \
         --env "MANIFEST_FILE=${manifest_file}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "julia:${julia_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
-
-            if [ ! -s "./${MANIFEST_FILE}" ]; then
-                rm -f "./${MANIFEST_FILE}"
-            fi
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MAJOR)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MAJOR)"
                 ;;
             minor)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MINOR)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_MINOR)"
                 ;;
             patch)
-                julia --project="/work" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_PATCH)"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.update(; level=Pkg.UPLEVEL_PATCH)"
                 ;;
             lock)
-                julia --project="/work" -e "using Pkg; Pkg.resolve()"
+                julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.resolve()"
                 ;;
             esac
-
-            if [ -f "./${MANIFEST_FILE}" ]; then
-                cat "./${MANIFEST_FILE}" >"/input/${MANIFEST_FILE}"
-            fi
         '
 }

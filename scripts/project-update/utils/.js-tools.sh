@@ -15,6 +15,26 @@ detect_nodejs_package_manager() {
     fi
 }
 
+nodejs_workspace_directory() (
+    workspace_candidate="${1}"
+    workspace_limit="${2}"
+    while true; do
+        if [ -f "${workspace_candidate}/pnpm-workspace.yaml" ]; then
+            printf '%s\n' "${workspace_candidate}"
+            return
+        fi
+        if [ -f "${workspace_candidate}/package.json" ] && jq -e '(.workspaces // null) != null' "${workspace_candidate}/package.json" >/dev/null 2>&1; then
+            printf '%s\n' "${workspace_candidate}"
+            return
+        fi
+        if [ "${workspace_candidate}" = "${workspace_limit}" ]; then
+            break
+        fi
+        workspace_candidate="$(dirname "${workspace_candidate}")"
+    done
+    printf '%s\n' "${1}"
+)
+
 is_nodejs_version() {
     printf '%s\n' "${1}" | grep -qE '^(latest|lts|lts-[[:alnum:]-]+|[0-9]+(\.[0-9]+){0,2})$'
 }
@@ -45,53 +65,6 @@ normalize_nodejs_version() {
 
 nodejs_version_from_version_file() {
     sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^=[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-nodejs_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "node" || $1 == "nodejs") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-nodejs_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(node|nodejs)\][[:space:]]*$/) {
-                section = "nodejs"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "node" || key == "nodejs")) || (section == "nodejs" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 nodejs_version_from_package_json() {
@@ -133,7 +106,7 @@ resolve_nodejs_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(nodejs_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" node nodejs)"
                     version="$(normalize_nodejs_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -145,7 +118,7 @@ resolve_nodejs_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(nodejs_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" node nodejs)"
                 version="$(normalize_nodejs_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -175,160 +148,154 @@ resolve_nodejs_version() {
     printf '%s\n' 'latest'
 }
 
-update_nodejs_dependencies() {
-    package_file="${1}"
-    update_target="${2}"
-    package_directory="$(dirname "${package_file}")"
-    package_manager="$(detect_nodejs_package_manager "${package_directory}")"
-    nodejs_version="$(resolve_nodejs_version "$(cd "${package_directory}" && pwd -P)")"
-    ncu_target="${update_target}"
-
-    if [ "${update_target}" = 'major' ]; then
-        ncu_target='latest'
-    fi
-
-    printf '# Updating %s package file at %s\n' "${package_manager}" "${package_file}" >&2
-    printf '# Resolved NodeJS version %s for %s\n' "${nodejs_version}" "${package_file}" >&2
-
-    if [ ! -e "${HOME}/.npmrc" ] || [ "$(wc -c <"${HOME}/.npmrc")" -eq '0' ]; then
-        printf '# Placeholder\n' >>"${HOME}/.npmrc"
-    fi
-
-    package_directory_name="$(cd "${package_directory}" >/dev/null 2>&1 && basename "${PWD}")"
-    tmpdir="$(mktemp -d)"
-    cp "${package_directory}/package.json" "${tmpdir}/package.json"
-
+nodejs_update_containers() {
     if [ "${update_target}" != 'lock' ]; then
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${tmpdir},dst=/app/${package_directory_name},readonly=false" \
-            --mount "type=bind,src=${HOME}/.npmrc,dst=/root/.npmrc,readonly=true" \
+        project_update_transaction_docker \
+            --mount "type=bind,src=${npmrc_path},dst=/root/.npmrc,readonly" \
             --mount "type=bind,src=${source_dir}/container-dependencies/npm-check-updates,dst=/deps/npm-check-updates,readonly" \
             --env "NCU_TARGET=${ncu_target}" \
             --env "PACKAGE_MANAGER=${package_manager}" \
-            --env "PROJECT_DIRECTORY=/app/${package_directory_name}" \
-            --entrypoint '/bin/sh' \
-            --user 'root' \
-            "node:${nodejs_version}" \
-            -c '
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+            --entrypoint /bin/sh --user root "node:${nodejs_version}" -c '
                 set -euf
-                mkdir "/tmp/deps"
-                cp "/deps/npm-check-updates/package.json" "/deps/npm-check-updates/package-lock.json" "/tmp/deps/"
-                npm ci --prefix "/tmp/deps" --no-audit --no-fund --no-progress --no-save --loglevel=error
+                mkdir /tmp/deps
+                cp /deps/npm-check-updates/package.json /deps/npm-check-updates/package-lock.json /tmp/deps/
+                npm ci --prefix /tmp/deps --no-audit --no-fund --no-progress --no-save --loglevel=error
                 export PATH="/tmp/deps/node_modules/.bin:${PATH}"
                 ncu --upgrade --cwd "${PROJECT_DIRECTORY}" --packageManager "${PACKAGE_MANAGER}" --target "${NCU_TARGET}"
-            '
+            ' || return 1
     fi
 
     case "${package_manager}" in
     npm)
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${tmpdir},dst=/app/${package_directory_name},readonly=false" \
-            --mount "type=bind,src=${HOME}/.npmrc,dst=/root/.npmrc,readonly=true" \
-            --env CYPRESS_INSTALL_BINARY='0' \
-            --env PUPPETEER_SKIP_CHROMIUM_DOWNLOAD='true' \
-            --env PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1' \
+        project_update_transaction_docker \
+            --mount "type=bind,src=${npmrc_path},dst=/root/.npmrc,readonly" \
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
             --env NODE_OPTIONS='--dns-result-order=ipv4first' \
-            --env PROJECT_DIRECTORY="/app/${package_directory_name}" \
-            --entrypoint '/bin/sh' \
-            --user 'root' \
-            "node:${nodejs_version}" \
-            -c '
+            --entrypoint /bin/sh --user root "node:${nodejs_version}" -c '
                 set -euf
                 cd "${PROJECT_DIRECTORY}"
-                npm install --ignore-scripts --no-progress --no-audit --no-fund --loglevel=error
-                npm dedupe --ignore-scripts --no-progress --no-audit --no-fund --loglevel=error
-            '
-        lockfile='package-lock.json'
+                npm install --package-lock-only --ignore-scripts --no-progress --no-audit --no-fund --loglevel=error
+                npm dedupe --package-lock-only --ignore-scripts --no-progress --no-audit --no-fund --loglevel=error
+            ' || return 1
         ;;
-    pnpm)
+    pnpm | yarn)
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${tmpdir},dst=/app/${package_directory_name},readonly=false" \
-            --mount "type=bind,src=${HOME}/.npmrc,dst=/root/.npmrc,readonly=true" \
+        project_update_transaction_docker \
+            --mount "type=bind,src=${npmrc_path},dst=/root/.npmrc,readonly" \
             --mount "type=bind,src=${source_dir}/container-dependencies/corepack,dst=/deps/corepack,readonly" \
-            --env CYPRESS_INSTALL_BINARY='0' \
-            --env PUPPETEER_SKIP_CHROMIUM_DOWNLOAD='true' \
-            --env PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1' \
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+            --env "PACKAGE_MANAGER=${package_manager}" \
             --env NODE_OPTIONS='--dns-result-order=ipv4first' \
-            --env PROJECT_DIRECTORY="/app/${package_directory_name}" \
-            --entrypoint '/bin/sh' \
-            --user 'root' \
-            "node:${nodejs_version}" \
-            -c '
+            --env YARN_INSTALL_STATE_PATH='/tmp/yarn-install-state.gz' \
+            --env YARN_CACHE_FOLDER='/tmp/yarn-cache' \
+            --entrypoint /bin/sh --user root "node:${nodejs_version}" -c '
                 set -euf
-                mkdir "/tmp/deps"
-                cp "/deps/corepack/package.json" "/deps/corepack/package-lock.json" "/tmp/deps/"
-                npm ci --prefix "/tmp/deps" --no-audit --no-fund --no-progress --no-save --loglevel=error
+                mkdir /tmp/deps
+                cp /deps/corepack/package.json /deps/corepack/package-lock.json /tmp/deps/
+                npm ci --prefix /tmp/deps --no-audit --no-fund --no-progress --no-save --loglevel=error
                 export PATH="/tmp/deps/node_modules/.bin:${PATH}"
-                corepack pnpm install --dir "${PROJECT_DIRECTORY}" --lockfile-only --ignore-scripts --no-frozen-lockfile --reporter=silent
-            '
-        lockfile='pnpm-lock.yaml'
-        ;;
-    yarn)
-        # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${tmpdir},dst=/app/${package_directory_name},readonly=false" \
-            --mount "type=bind,src=${HOME}/.npmrc,dst=/root/.npmrc,readonly=true" \
-            --mount "type=bind,src=${source_dir}/container-dependencies/corepack,dst=/deps/corepack,readonly" \
-            --env CYPRESS_INSTALL_BINARY='0' \
-            --env PUPPETEER_SKIP_CHROMIUM_DOWNLOAD='true' \
-            --env PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1' \
-            --env NODE_OPTIONS='--dns-result-order=ipv4first' \
-            --env PROJECT_DIRECTORY="/app/${package_directory_name}" \
-            --entrypoint '/bin/sh' \
-            --user 'root' \
-            "node:${nodejs_version}" \
-            -c '
-                set -euf
-                mkdir "/tmp/deps"
-                cp "/deps/corepack/package.json" "/deps/corepack/package-lock.json" "/tmp/deps/"
-                npm ci --prefix "/tmp/deps" --no-audit --no-fund --no-progress --no-save --loglevel=error
-                export PATH="/tmp/deps/node_modules/.bin:${PATH}"
-                if corepack yarn --version | grep -q "^1\\."; then
-                    corepack yarn install --cwd "${PROJECT_DIRECTORY}" --ignore-scripts --non-interactive --no-progress
+                if [ "${PACKAGE_MANAGER}" = pnpm ]; then
+                    corepack pnpm install --dir "${PROJECT_DIRECTORY}" --lockfile-only --ignore-scripts --no-frozen-lockfile --reporter=silent
+                elif corepack yarn --version | grep -q "^1\\."; then
+                    corepack yarn install --cwd "${PROJECT_DIRECTORY}" --modules-folder /tmp/yarn-modules --ignore-scripts --non-interactive --no-progress
                 else
                     corepack yarn install --cwd "${PROJECT_DIRECTORY}" --mode=update-lockfile
                 fi
-            '
-        lockfile='yarn.lock'
+            ' || return 1
         ;;
     bun)
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${tmpdir},dst=/app/${package_directory_name},readonly=false" \
-            --mount "type=bind,src=${HOME}/.npmrc,dst=/root/.npmrc,readonly=true" \
-            --env CYPRESS_INSTALL_BINARY='0' \
-            --env PUPPETEER_SKIP_CHROMIUM_DOWNLOAD='true' \
-            --env PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1' \
-            --env NODE_OPTIONS='--dns-result-order=ipv4first' \
-            --env PROJECT_DIRECTORY="/app/${package_directory_name}" \
-            --entrypoint '/bin/sh' \
-            --user 'root' \
-            oven/bun:latest \
-            -c '
+        project_update_transaction_docker \
+            --mount "type=bind,src=${npmrc_path},dst=/root/.npmrc,readonly" \
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+            --entrypoint /bin/sh --user root oven/bun:latest -c '
                 set -euf
                 cd "${PROJECT_DIRECTORY}"
                 bun install --lockfile-only --ignore-scripts --no-progress
-            '
-        if [ -e "${tmpdir}/bun.lock" ]; then
-            lockfile='bun.lock'
-        else
-            lockfile='bun.lockb'
-        fi
+            ' || return 1
         ;;
     *)
         printf 'Unsupported NodeJS package manager %s\n' "${package_manager}" >&2
-        rm -rf "${tmpdir}"
-        exit 1
+        return 1
         ;;
     esac
-
-    cat "${tmpdir}/package.json" >"${package_directory}/package.json"
-    cat "${tmpdir}/${lockfile}" >"${package_directory}/${lockfile}"
-    if [ "${package_manager}" = 'bun' ] && [ "${lockfile}" = 'bun.lock' ] && [ -e "${package_directory}/bun.lockb" ]; then
-        rm "${package_directory}/bun.lockb"
-    fi
-    rm -rf "${tmpdir}"
 }
+
+update_nodejs_dependencies() (
+    package_file="${1}"
+    update_target="${2}"
+    package_directory="$(cd "$(dirname "${package_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${package_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${package_directory}")"
+    nodejs_workspace="$(nodejs_workspace_directory "${package_directory}" "${repository_directory}")"
+    package_manager="$(detect_nodejs_package_manager "${package_directory}")"
+    if [ "${package_manager}" = 'npm' ] && [ ! -e "${package_directory}/package-lock.json" ] && [ "${nodejs_workspace}" != "${package_directory}" ]; then
+        package_manager="$(detect_nodejs_package_manager "${nodejs_workspace}")"
+    fi
+    if [ "${package_manager}" = 'npm' ] && [ ! -e "${package_directory}/package-lock.json" ] && [ ! -e "${nodejs_workspace}/package-lock.json" ]; then
+        if [ -f "${nodejs_workspace}/pnpm-workspace.yaml" ]; then
+            package_manager='pnpm'
+        elif [ -f "${nodejs_workspace}/package.json" ]; then
+            declared_package_manager="$(jq -r '.packageManager // "" | split("@")[0]' "${nodejs_workspace}/package.json")"
+            case "${declared_package_manager}" in
+            npm | pnpm | yarn | bun) package_manager="${declared_package_manager}" ;;
+            *) ;;
+            esac
+        fi
+    fi
+    nodejs_version="$(resolve_nodejs_version "${package_directory}")"
+    ncu_target="${update_target}"
+    if [ "${update_target}" = 'major' ]; then
+        ncu_target='latest'
+    fi
+    printf '# Updating %s package file at %s\n' "${package_manager}" "${package_file}" >&2
+    printf '# Resolved NodeJS version %s for %s\n' "${nodejs_version}" "${package_file}" >&2
+
+    case "${package_manager}" in
+    npm) lockfile='package-lock.json' ;;
+    pnpm) lockfile='pnpm-lock.yaml' ;;
+    yarn) lockfile='yarn.lock' ;;
+    bun) lockfile='bun.lock' ;;
+    *)
+        printf 'Unsupported NodeJS package manager %s\n' "${package_manager}" >&2
+        return 1
+        ;;
+    esac
+    lockfile_directory="${package_directory}"
+    while [ ! -f "${lockfile_directory}/${lockfile}" ] && [ "${lockfile_directory}" != "${repository_directory}" ]; do
+        lockfile_directory="$(dirname "${lockfile_directory}")"
+    done
+    if [ ! -f "${lockfile_directory}/${lockfile}" ]; then
+        if [ "${package_manager}" = 'bun' ]; then
+            bun_legacy_directory="${package_directory}"
+            while true; do
+                if [ -f "${bun_legacy_directory}/bun.lockb" ]; then
+                    printf 'Cannot update legacy bun.lockb in place; migrate it to bun.lock first.\n' >&2
+                    return 1
+                fi
+                if [ "${bun_legacy_directory}" = "${repository_directory}" ]; then
+                    break
+                fi
+                bun_legacy_directory="$(dirname "${bun_legacy_directory}")"
+            done
+        fi
+        lockfile_directory="${nodejs_workspace}"
+    fi
+    if [ ! -e "${lockfile_directory}/${lockfile}" ]; then
+        touch "${lockfile_directory}/${lockfile}" || return 1
+    fi
+
+    npmrc_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${npmrc_directory}"' 0
+    trap 'exit 1' HUP INT TERM
+    if [ -f "${HOME}/.npmrc" ]; then
+        npmrc_path="${HOME}/.npmrc"
+    else
+        npmrc_path="${npmrc_directory}/npmrc"
+        true >"${npmrc_path}"
+    fi
+    project_update_run_transaction "${repository_directory}" "${package_directory}/package.json" "${lockfile_directory}/${lockfile}" -- --callback nodejs_update_containers
+)

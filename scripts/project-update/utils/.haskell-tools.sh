@@ -1,10 +1,6 @@
 #!/bin/sh
 set -euf
 
-is_haskell_version() {
-    printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
-}
-
 normalize_haskell_version() {
     version="${1}"
 
@@ -18,60 +14,9 @@ normalize_haskell_version() {
     *) ;;
     esac
 
-    if is_haskell_version "${version}"; then
+    if project_update_is_simple_version "${version}"; then
         printf '%s\n' "${version}"
     fi
-}
-
-haskell_version_from_version_file() {
-    sed -n -E 's~[[:space:]]*#.*$~~;s~^[[:space:]]+~~;s~[[:space:]]+$~~;/^[^[:space:]]+$/{ p; q; }' <"${1}"
-}
-
-haskell_version_from_tool_versions() {
-    awk '
-        {
-            sub(/[[:space:]]*#.*/, "")
-            if ($1 == "ghc" || $1 == "haskell") {
-                print $2
-                exit
-            }
-        }
-    ' "${1}"
-}
-
-haskell_version_from_mise_config() {
-    awk -F '=' '
-        function trim(value) {
-            sub(/^[[:space:]]+/, "", value)
-            sub(/[[:space:]]+$/, "", value)
-            return value
-        }
-
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (line ~ /^[[:space:]]*\[tools\][[:space:]]*$/) {
-                section = "tools"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[tools\.(ghc|haskell)\][[:space:]]*$/) {
-                section = "haskell"
-                next
-            }
-            if (line ~ /^[[:space:]]*\[/) {
-                section = ""
-                next
-            }
-
-            key = trim($1)
-            value = trim($2)
-            gsub(/^[\"\047]|[\"\047]$/, "", value)
-            if ((section == "tools" && (key == "ghc" || key == "haskell")) || (section == "haskell" && key == "version")) {
-                print value
-                exit
-            }
-        }
-    ' "${1}"
 }
 
 haskell_version_from_cabal_project() {
@@ -139,7 +84,7 @@ resolve_haskell_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for version_file in '.ghc-version' '.haskell-version'; do
                 if [ -f "${version_directory}/${version_file}" ]; then
-                    version="$(haskell_version_from_version_file "${version_directory}/${version_file}")"
+                    version="$(project_update_version_from_file "${version_directory}/${version_file}")"
                     version="$(normalize_haskell_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -152,7 +97,7 @@ resolve_haskell_version() {
         for version_directory in "${directory}" "${directory}/.config"; do
             for mise_file in '.mise.local.toml' 'mise.local.toml' '.mise.toml' 'mise.toml'; do
                 if [ -f "${version_directory}/${mise_file}" ]; then
-                    version="$(haskell_version_from_mise_config "${version_directory}/${mise_file}")"
+                    version="$(project_update_version_from_mise_config "${version_directory}/${mise_file}" ghc haskell)"
                     version="$(normalize_haskell_version "${version}")"
                     if [ -n "${version}" ]; then
                         printf '%s\n' "${version}"
@@ -164,7 +109,7 @@ resolve_haskell_version() {
 
         for version_directory in "${directory}" "${directory}/.config"; do
             if [ -f "${version_directory}/.tool-versions" ]; then
-                version="$(haskell_version_from_tool_versions "${version_directory}/.tool-versions")"
+                version="$(project_update_version_from_tool_versions "${version_directory}/.tool-versions" ghc haskell)"
                 version="$(normalize_haskell_version "${version}")"
                 if [ -n "${version}" ]; then
                     printf '%s\n' "${version}"
@@ -223,7 +168,10 @@ update_haskell_cabal_dependencies() {
     cabal_file="${1}"
     update_target="${2}"
     package_directory="$(cd "$(dirname "${cabal_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${package_directory}")" || return 1
     workspace_directory="$(haskell_workspace_directory "${package_directory}")"
+    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
+    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
     freeze_file_path="${workspace_directory}/cabal.project.freeze"
     haskell_version="$(resolve_haskell_version "${package_directory}")"
 
@@ -235,16 +183,14 @@ update_haskell_cabal_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly=false" \
+    project_update_run_transaction "${repository_directory}" "${freeze_file_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${workspace_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
@@ -254,16 +200,16 @@ update_haskell_cabal_dependencies() {
                 ;;
             esac
 
-            cabal freeze
-
-            cat "./cabal.project.freeze" >"/input/cabal.project.freeze"
+            cabal freeze --builddir=/tmp/cabal-build
         '
 }
 
-update_haskell_stack_dependencies() {
+update_haskell_stack_dependencies() (
     stack_file="${1}"
     update_target="${2}"
     stack_directory="$(cd "$(dirname "${stack_file}")" && pwd -P)"
+    repository_directory="$(project_update_repository_root "${stack_directory}")" || return 1
+    project_path="$(project_update_relative_directory "${repository_directory}" "${stack_directory}")"
     stack_lock_path="${stack_directory}/stack.yaml.lock"
     haskell_version="$(resolve_haskell_version "${stack_directory}")"
 
@@ -274,28 +220,46 @@ update_haskell_stack_dependencies() {
         touch "${stack_lock_path}"
     fi
 
+    stack_work_directory="${stack_directory}/.stack-work"
+    stack_work_created='false'
+    if [ -L "${stack_work_directory}" ]; then
+        printf 'Cannot use symlinked Stack work directory %s.\n' "${stack_work_directory}" >&2
+        return 1
+    fi
+    if [ ! -d "${stack_work_directory}" ]; then
+        mkdir "${stack_work_directory}" || return 1
+        stack_work_created='true'
+    fi
+    # Called by the exit trap.
+    # shellcheck disable=SC2317,SC2329
+    stack_cleanup() {
+        if [ "${stack_work_created}" = 'true' ]; then
+            rmdir "${stack_work_directory}" 2>/dev/null || true
+        fi
+    }
+    trap 'stack_cleanup' 0
+    trap 'exit 1' HUP INT TERM
+    stack_work_path="$(project_update_relative_directory "${repository_directory}" "${stack_work_directory}")"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${stack_directory},dst=/input,readonly=false" \
+    project_update_run_transaction "${repository_directory}" "${stack_lock_path}" -- \
+        --mount "type=tmpfs,dst=/workdir/${stack_work_path}" \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'STACK_ROOT=/tmp/stack-root' \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
+            cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
-                stack update
+                stack --work-dir .stack-work update
                 ;;
             lock)
                 ;;
             esac
 
-            stack config build-files
-
-            cat "./stack.yaml.lock" >"/input/stack.yaml.lock"
+            stack --work-dir .stack-work config build-files
         '
-}
+)
