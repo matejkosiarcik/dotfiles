@@ -16,9 +16,10 @@ def local_path(value):
 
 
 def requirements_paths(filename, included_files=None):
-    from pip._internal.network.session import PipSession  # pylint: disable=import-outside-toplevel
-    from pip._internal.req import req_file  # pylint: disable=import-outside-toplevel
-    from pip._internal.req.constructors import install_req_from_parsed_requirement  # pylint: disable=import-outside-toplevel
+    # These imports are only needed when parsing requirements files.
+    # pylint: disable=import-outside-toplevel
+    from pip._internal.network.session import PipSession
+    from pip._internal.req import constructors, req_file
 
     original_get_file_content = req_file.get_file_content
 
@@ -35,7 +36,7 @@ def requirements_paths(filename, included_files=None):
     try:
         with PipSession() as session:
             for parsed in req_file.parse_requirements(filename, session=session):
-                requirement = install_req_from_parsed_requirement(parsed)
+                requirement = constructors.install_req_from_parsed_requirement(parsed)
                 if requirement.link and requirement.link.is_file:
                     yield os.path.realpath(requirement.link.file_path)
     finally:
@@ -43,10 +44,12 @@ def requirements_paths(filename, included_files=None):
 
 
 def pipfile_paths(filename):
+    # Keep the fallback for Python versions that do not include tomllib.
+    # pylint: disable=import-outside-toplevel
     try:
-        import tomllib  # pylint: disable=import-outside-toplevel
+        import tomllib
     except ImportError:
-        from pip._vendor import tomli as tomllib  # pylint: disable=import-outside-toplevel
+        from pip._vendor import tomli as tomllib
 
     with open(filename, "rb") as pipfile:
         config = tomllib.load(pipfile)
