@@ -123,6 +123,7 @@ update_composer_dependencies() {
 
         # shellcheck disable=SC2016
         run_update_command docker run --rm \
+            --mount "type=bind,src=${repository_directory},dst=/workdir,readonly" \
             --mount "type=bind,src=${composer_tmpdir},dst=/output,readonly=false" \
             --entrypoint '/bin/sh' \
             'composer:2' \
@@ -132,15 +133,14 @@ update_composer_dependencies() {
             '
 
         # shellcheck disable=SC2016
-        run_update_command docker run --rm \
-            --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-            --mount "type=bind,src=${composer_directory}/composer.json,dst=/output-composer.json" \
-            --mount "type=bind,src=${composer_lock_path},dst=/output-composer.lock" \
+        project_update_run_transaction "${repository_directory}" "${composer_directory}/composer.json" "${composer_lock_path}" -- \
             --mount "type=bind,src=${composer_tmpdir},dst=/composer,readonly=true" \
-            --env "PROJECT_DIRECTORY=/work/${project_path}" \
+            --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
             --env "HAS_COMPOSER_LOCK=${has_composer_lock}" \
             --env "UPDATE_TARGET=${update_target}" \
             --env COMPOSER_ALLOW_SUPERUSER='1' \
+            --env COMPOSER_HOME='/tmp/composer-home' \
+            --env COMPOSER_CACHE_DIR='/tmp/composer-cache' \
             --entrypoint '/bin/sh' \
             "php:${php_version}" \
             -c '
@@ -148,12 +148,10 @@ update_composer_dependencies() {
                 cp "/composer/composer" "/usr/local/bin/composer"
                 chmod +x "/usr/local/bin/composer"
 
-                mkdir -p "/work"
-                cp -R "/input/." "/work/"
                 cd "${PROJECT_DIRECTORY}"
 
                 if [ "${HAS_COMPOSER_LOCK}" = "false" ]; then
-                    rm -f "./composer.lock"
+                    printf "{}\n" >"./composer.lock"
                 fi
 
                 if [ "${UPDATE_TARGET}" = "major" ]; then
@@ -202,9 +200,6 @@ update_composer_dependencies() {
                 elif [ "${UPDATE_TARGET}" = "lock" ]; then
                     composer update --lock --no-install --no-interaction --no-scripts
                 fi
-
-                cat "./composer.json" >"/output-composer.json"
-                cat "./composer.lock" >"/output-composer.lock"
             '
     )
 }

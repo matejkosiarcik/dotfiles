@@ -323,15 +323,18 @@ update_gradle_dependencies() (
         touch "${gradle_lock_path}"
     fi
 
-    gradle_output_directory="$(mktemp -d)" || return 1
-    trap 'rm -rf "${gradle_output_directory}"' 0
+    gradle_file_list="$(mktemp)" || return 1
+    trap 'rm -f "${gradle_file_list}"' 0
     trap 'exit 1' HUP INT TERM
+    find "${workspace_directory}" -type f -name '*.lockfile' -print >"${gradle_file_list}" || return 1
+    set -- "${gradle_lock_path}"
+    while IFS= read -r gradle_file_path; do
+        set -- "$@" "${gradle_file_path}"
+    done <"${gradle_file_list}"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
+    project_update_run_transaction "${repository_directory}" "$@" -- \
         --user '0:0' \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${gradle_output_directory},dst=/output" \
-        --env "WORKSPACE_DIRECTORY=/work/${workspace_path}" \
+        --env "WORKSPACE_DIRECTORY=/workdir/${workspace_path}" \
         --env "GRADLE_COMMAND=${gradle_command}" \
         --env "GRADLE_USER_HOME=/tmp/gradle" \
         --env "UPDATE_TARGET=${update_target}" \
@@ -339,27 +342,8 @@ update_gradle_dependencies() (
         "${gradle_image}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${WORKSPACE_DIRECTORY}"
 
-            if [ ! -s "./gradle.lockfile" ]; then
-                rm -f "./gradle.lockfile"
-            fi
-
-            "${GRADLE_COMMAND}" dependencies --write-locks --no-daemon
-
-            find . -type f -name "*.lockfile" -print | while IFS= read -r updated_file; do
-                mkdir -p "/output/$(dirname "${updated_file}")"
-                cat "${updated_file}" >"/output/${updated_file}"
-            done
-        ' || return 1
-
-    find "${gradle_output_directory}" -type f -name '*.lockfile' -print | while IFS= read -r updated_file; do
-        relative_path="${updated_file#"${gradle_output_directory}/"}"
-        if ! cmp -s "${updated_file}" "${workspace_directory}/${relative_path}"; then
-            mkdir -p "$(dirname "${workspace_directory}/${relative_path}")"
-            cat "${updated_file}" >"${workspace_directory}/${relative_path}"
-        fi
-    done
+            "${GRADLE_COMMAND}" dependencies --write-locks --no-daemon --project-cache-dir /tmp/gradle-project-cache
+        '
 )

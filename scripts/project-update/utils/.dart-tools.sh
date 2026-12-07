@@ -300,26 +300,91 @@ update_dart_dependencies() (
 
     printf '# Resolved %s version %s for %s\n' "${runtime_name}" "${dart_version}" "${pubspec_file}" >&2
 
-    if [ "${update_target}" = 'lock' ]; then
-        return
+    dart_lock_directory="${project_directory}"
+    dart_is_workspace='false'
+    if grep -qE '^[[:space:]]*workspace:' "${pubspec_file}"; then
+        dart_is_workspace='true'
+    elif grep -qE '^[[:space:]]*resolution:[[:space:]]*workspace([[:space:]#]|$)' "${pubspec_file}"; then
+        dart_parent="${project_directory}"
+        while [ "${dart_parent}" != "${workspace_directory}" ]; do
+            dart_parent="$(dirname "${dart_parent}")"
+            if [ -f "${dart_parent}/pubspec.yaml" ] && grep -qE '^[[:space:]]*workspace:' "${dart_parent}/pubspec.yaml"; then
+                dart_lock_directory="${dart_parent}"
+                dart_is_workspace='true'
+                break
+            fi
+        done
+        if [ "${dart_is_workspace}" = 'false' ]; then
+            printf 'Unable to find the Dart workspace root for %s.\n' "${pubspec_file}" >&2
+            return 1
+        fi
+    fi
+    dart_lock_path="${dart_lock_directory}/pubspec.lock"
+    if [ ! -e "${dart_lock_path}" ]; then
+        touch "${dart_lock_path}" || return 1
     fi
 
-    dart_output_directory="$(mktemp -d)" || return 1
-    trap 'rm -rf "${dart_output_directory}"' 0
+    dart_temporary="$(mktemp -d)" || return 1
+    true >"${dart_temporary}/created-directories"
+    # shellcheck disable=SC2329
+    dart_cleanup() {
+        while IFS= read -r dart_created_directory; do
+            rmdir "${dart_created_directory}" 2>/dev/null || true
+        done <"${dart_temporary}/created-directories"
+        rm -rf "${dart_temporary}"
+    }
+    trap 'dart_cleanup' 0
     trap 'exit 1' HUP INT TERM
+    if [ "${dart_is_workspace}" = 'true' ]; then
+        if ! docker run --rm \
+            --mount "type=bind,src=${workspace_directory},dst=/workdir,readonly" \
+            --workdir "/workdir/${project_path}" \
+            --env 'PUB_CACHE=/tmp/pub-cache' \
+            --entrypoint dart "${dart_image}" \
+            pub workspace list --json >"${dart_temporary}/workspace.json"; then
+            printf 'Unable to discover Dart workspace members for %s.\n' "${pubspec_file}" >&2
+            return 1
+        fi
+        jq -r '.packages[].path' "${dart_temporary}/workspace.json" >"${dart_temporary}/cache-parents" || return 1
+    else
+        printf '/workdir/%s\n' "${project_path}" >"${dart_temporary}/cache-parents"
+    fi
+    true >"${dart_temporary}/cache-seen"
+    set -- "${project_directory}/pubspec.yaml" "${dart_lock_path}" --
+    while IFS= read -r dart_container_parent; do
+        case "${dart_container_parent}" in
+        /workdir) dart_cache_parent="${workspace_directory}" ;;
+        /workdir/*) dart_cache_parent="${workspace_directory}/${dart_container_parent#/workdir/}" ;;
+        *) printf 'Dart workspace member is outside the Git repository: %s\n' "${dart_container_parent}" >&2; return 1 ;;
+        esac
+        dart_cache_parent="$(cd "${dart_cache_parent}" && pwd -P)" || return 1
+        project_update_repository_root "${dart_cache_parent}" >/dev/null || return 1
+        dart_cache_directory="${dart_cache_parent}/.dart_tool"
+        if grep -Fqx -- "${dart_cache_directory}" "${dart_temporary}/cache-seen"; then
+            continue
+        fi
+        if [ -L "${dart_cache_directory}" ]; then
+            printf 'Cannot use symlinked Dart cache directory %s.\n' "${dart_cache_directory}" >&2
+            return 1
+        fi
+        if [ ! -d "${dart_cache_directory}" ]; then
+            mkdir "${dart_cache_directory}" || return 1
+            printf '%s\n' "${dart_cache_directory}" >>"${dart_temporary}/created-directories"
+        fi
+        dart_cache_path="$(project_update_relative_directory "${workspace_directory}" "${dart_cache_directory}")"
+        set -- "$@" --mount "type=tmpfs,dst=/workdir/${dart_cache_path}"
+        printf '%s\n' "${dart_cache_directory}" >>"${dart_temporary}/cache-seen"
+    done <"${dart_temporary}/cache-parents"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${dart_output_directory},dst=/output" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${workspace_directory}" "$@" \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'PUB_CACHE=/tmp/pub-cache' \
         --env "UPDATE_TARGET=${update_target}" \
         --env "DART_COMMAND=${dart_command}" \
         --entrypoint '/bin/sh' \
         "${dart_image}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
@@ -333,29 +398,8 @@ update_dart_dependencies() (
                 "${DART_COMMAND}" pub upgrade
                 ;;
             lock)
+                "${DART_COMMAND}" pub get
                 ;;
             esac
-
-            lock_directory="$(pwd -P)"
-            while [ ! -f "${lock_directory}/pubspec.lock" ] && [ "${lock_directory}" != "/work" ]; do
-                lock_directory="$(dirname "${lock_directory}")"
-            done
-            if [ ! -f "${lock_directory}/pubspec.lock" ]; then
-                printf "Unable to find generated pubspec.lock for %s\n" "${PROJECT_DIRECTORY}" >&2
-                exit 1
-            fi
-            if [ "${lock_directory}" = "/work" ]; then
-                printf ".\n" >"/output/lock-directory"
-            else
-                printf "%s\n" "${lock_directory#/work/}" >"/output/lock-directory"
-            fi
-            cat "./pubspec.yaml" >"/output/pubspec.yaml"
-            cat "${lock_directory}/pubspec.lock" >"/output/pubspec.lock"
-        ' || return 1
-
-    IFS= read -r dart_lock_directory <"${dart_output_directory}/lock-directory"
-    dart_lock_directory="$(cd "${workspace_directory}/${dart_lock_directory}" && pwd -P)" || return 1
-    project_update_repository_root "${dart_lock_directory}" >/dev/null || return 1
-    cat "${dart_output_directory}/pubspec.yaml" >"${project_directory}/pubspec.yaml"
-    cat "${dart_output_directory}/pubspec.lock" >"${dart_lock_directory}/pubspec.lock"
+        '
 )

@@ -152,24 +152,21 @@ update_ruby_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${gemfile_path},dst=/output-Gemfile" \
-        --mount "type=bind,src=${lockfile_path},dst=/output-Gemfile.lock" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${repository_directory}" "${gemfile_path}" "${lockfile_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "ruby:${ruby_version}" \
         -c '
             set -euf
-            mkdir -p "/work" "/bundle"
-            cp -R "/input/." "/work/"
+            mkdir -p "/bundle"
             cd "${PROJECT_DIRECTORY}"
 
             export BUNDLE_DISABLE_SHARED_GEMS="true"
             export BUNDLE_FROZEN="false"
             export BUNDLE_PATH__SYSTEM="false"
             export BUNDLE_PATH="/bundle"
+            export BUNDLE_APP_CONFIG="/tmp/bundle-config"
             export BUNDLE_GEMFILE="${PROJECT_DIRECTORY}/Gemfile"
 
             case "${UPDATE_TARGET}" in
@@ -182,8 +179,5 @@ update_ruby_dependencies() {
             esac
 
             bundle lock --normalize-platforms
-
-            cat "./Gemfile" >"/output-Gemfile"
-            cat "./Gemfile.lock" >"/output-Gemfile.lock"
         '
 }

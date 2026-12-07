@@ -103,45 +103,24 @@ update_dotnet_project() (
         return
     fi
 
-    dotnet_output_directory="$(mktemp -d)" || return 1
-    trap 'rm -rf "${dotnet_output_directory}"' 0
+    dotnet_file_list="$(mktemp)" || return 1
+    trap 'rm -f "${dotnet_file_list}"' 0
     trap 'exit 1' HUP INT TERM
+    find "${workspace_directory}" -type f \( -name 'Directory.Packages.props' -o -name 'packages.lock.json' \) -print >"${dotnet_file_list}" || return 1
+    set -- "${project_file_path}"
+    while IFS= read -r dotnet_file; do
+        set -- "$@" "${dotnet_file}"
+    done <"${dotnet_file_list}"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${workspace_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${dotnet_output_directory},dst=/output" \
+    project_update_run_transaction "${workspace_directory}" "$@" -- \
         --env "PROJECT_PATH=${project_path}" \
+        --env 'MSBuildProjectExtensionsPath=/tmp/msbuild/' \
         --entrypoint '/bin/sh' \
         "mcr.microsoft.com/dotnet/sdk:${dotnet_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
-            cd "/work"
+            cd "/workdir"
 
-            if dotnet package update --project "${PROJECT_PATH}"; then
-                true
-            else
-                exit_code="${?}"
-                if [ "${exit_code}" -ne 2 ]; then
-                    exit "${exit_code}"
-                fi
-            fi
-
-            mkdir -p "$(dirname "/output/${PROJECT_PATH}")"
-            cat "${PROJECT_PATH}" >"/output/${PROJECT_PATH}"
-            find "/work" -type f \( -name "Directory.Packages.props" -o -name "packages.lock.json" \) -print | while IFS= read -r updated_file; do
-                relative_path="${updated_file#/work/}"
-                mkdir -p "$(dirname "/output/${relative_path}")"
-                cat "${updated_file}" >"/output/${relative_path}"
-            done
-        ' || return 1
-
-    find "${dotnet_output_directory}" -type f -print | while IFS= read -r updated_file; do
-        relative_path="${updated_file#"${dotnet_output_directory}/"}"
-        if ! cmp -s "${updated_file}" "${workspace_directory}/${relative_path}"; then
-            mkdir -p "$(dirname "${workspace_directory}/${relative_path}")"
-            cat "${updated_file}" >"${workspace_directory}/${relative_path}"
-        fi
-    done
+            dotnet package update --project "${PROJECT_PATH}"
+        '
 )

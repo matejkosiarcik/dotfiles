@@ -158,23 +158,16 @@ update_julia_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${manifest_path},dst=/output-manifest" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${repository_directory}" "${manifest_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'JULIA_DEPOT_PATH=/tmp/julia-depot' \
         --env "MANIFEST_FILE=${manifest_file}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "julia:${julia_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
-
-            if [ ! -s "./${MANIFEST_FILE}" ]; then
-                rm -f "./${MANIFEST_FILE}"
-            fi
 
             case "${UPDATE_TARGET}" in
             major)
@@ -190,9 +183,5 @@ update_julia_dependencies() {
                 julia --project="${PROJECT_DIRECTORY}" -e "using Pkg; Pkg.resolve()"
                 ;;
             esac
-
-            if [ -f "./${MANIFEST_FILE}" ]; then
-                cat "./${MANIFEST_FILE}" >"/output-manifest"
-            fi
         '
 }

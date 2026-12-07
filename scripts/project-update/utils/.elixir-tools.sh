@@ -113,21 +113,19 @@ update_elixir_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${mix_lock_path},dst=/output-mix.lock" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${repository_directory}" "${mix_lock_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'MIX_DEPS_PATH=/tmp/mix-deps' \
+        --env 'MIX_BUILD_PATH=/tmp/mix-build' \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "elixir:${elixir_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             if [ ! -s "./mix.lock" ]; then
-                rm -f "./mix.lock"
+                printf "%%{}\n" >"./mix.lock"
             fi
 
             mix local.hex --force
@@ -141,9 +139,5 @@ update_elixir_dependencies() {
                 mix deps.get
                 ;;
             esac
-
-            if [ -f "./mix.lock" ]; then
-                cat "./mix.lock" >"/output-mix.lock"
-            fi
         '
 }

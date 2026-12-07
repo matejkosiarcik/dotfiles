@@ -143,13 +143,15 @@ go_file_json() (
     go_file="${1}"
     go_file_kind="${2}"
     go_file_version="${3}"
+    go_root="$(project_update_repository_root "$(dirname "${go_file}")")" || return 1
+    go_relative_file="${go_file#"${go_root}/"}"
 
     docker run --rm \
-        --mount "type=bind,src=${go_file},dst=/go-input,readonly" \
+        --mount "type=bind,src=${go_root},dst=/workdir,readonly" \
         --env 'GOTOOLCHAIN=local' \
         --entrypoint go \
         "golang:${go_file_version}" \
-        "${go_file_kind}" edit -json /go-input
+        "${go_file_kind}" edit -json "/workdir/${go_relative_file}"
 )
 
 # Resolve relative paths without following symlinks: a copied symlink may
@@ -279,29 +281,27 @@ update_go_modules() (
         return 1
     fi
 
-    project_directory="$(project_update_relative_directory "${input_directory}" "${go_directory}")"
-    workspace_relative_directory="$(project_update_relative_directory "${input_directory}" "${workspace_directory}")"
+    project_directory="$(project_update_relative_directory "${git_root}" "${go_directory}")"
 
     if [ ! -e "${go_sum_path}" ]; then
         touch "${go_sum_path}" || return 1
     fi
 
-    true >"${go_temp_directory}/go.work.sum"
+    set -- "${go_directory}/go.mod" "${go_sum_path}"
+    if [ -f "${workspace_directory}/go.work" ]; then
+        if [ ! -e "${workspace_directory}/go.work.sum" ]; then
+            touch "${workspace_directory}/go.work.sum" || return 1
+        fi
+        set -- "$@" "${workspace_directory}/go.work.sum"
+    fi
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${input_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${go_directory}/go.mod,dst=/output-go.mod" \
-        --mount "type=bind,src=${go_sum_path},dst=/output-go.sum" \
-        --mount "type=bind,src=${go_temp_directory}/go.work.sum,dst=/output-go.work.sum" \
-        --env "PROJECT_DIRECTORY=/work/${project_directory}" \
-        --env "WORKSPACE_DIRECTORY=/work/${workspace_relative_directory}" \
+    project_update_run_transaction "${git_root}" "$@" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_directory}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "golang:${go_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
@@ -317,18 +317,5 @@ update_go_modules() (
                 ;;
             esac
 
-            cat "./go.mod" >"/output-go.mod"
-            if [ -f "./go.sum" ]; then
-                cat "./go.sum" >"/output-go.sum"
-            else
-                true >"/output-go.sum"
-            fi
-            if [ -f "${WORKSPACE_DIRECTORY}/go.work.sum" ]; then
-                cat "${WORKSPACE_DIRECTORY}/go.work.sum" >"/output-go.work.sum"
-            fi
-        ' || return 1
-
-    if [ -f "${workspace_directory}/go.work" ] && { [ -s "${go_temp_directory}/go.work.sum" ] || [ -e "${workspace_directory}/go.work.sum" ]; }; then
-        cat "${go_temp_directory}/go.work.sum" >"${workspace_directory}/go.work.sum"
-    fi
+        '
 )

@@ -79,46 +79,34 @@ update_swift_dependencies() (
         touch "${package_resolved_path}"
     fi
 
-    swift_output_directory="$(mktemp -d)" || return 1
-    trap 'rm -rf "${swift_output_directory}"' 0
-    trap 'exit 1' HUP INT TERM
+    set -- "${package_resolved_path}"
+    if [ -f "${package_directory}/.swiftpm/configuration/Package.resolved" ]; then
+        set -- "$@" "${package_directory}/.swiftpm/configuration/Package.resolved"
+    fi
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${package_resolved_path},dst=/output-Package.resolved" \
-        --mount "type=bind,src=${swift_output_directory},dst=/extra-output" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${repository_directory}" "$@" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "swift:${swift_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
+            if [ ! -s "./Package.resolved" ]; then
+                printf "{\"pins\":[],\"version\":2}\n" >"./Package.resolved"
+            fi
+            if [ -f .swiftpm/configuration/Package.resolved ] && [ ! -s .swiftpm/configuration/Package.resolved ]; then
+                printf "{\"pins\":[],\"version\":2}\n" >.swiftpm/configuration/Package.resolved
+            fi
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
-                swift package update
+                swift package --scratch-path /tmp/swift-build update
                 ;;
             lock)
                 ;;
             esac
 
-            swift package resolve
-
-            if [ -f "./Package.resolved" ]; then
-                cat "./Package.resolved" >"/output-Package.resolved"
-            else
-                true >"/output-Package.resolved"
-            fi
-            if [ -f ".swiftpm/configuration/Package.resolved" ]; then
-                cat ".swiftpm/configuration/Package.resolved" >"/extra-output/Package.resolved"
-            fi
-        ' || return 1
-
-    if [ -f "${swift_output_directory}/Package.resolved" ]; then
-        mkdir -p "${package_directory}/.swiftpm/configuration"
-        cat "${swift_output_directory}/Package.resolved" >"${package_directory}/.swiftpm/configuration/Package.resolved"
-    fi
+            swift package --scratch-path /tmp/swift-build resolve
+        '
 )

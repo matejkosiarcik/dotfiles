@@ -111,6 +111,106 @@ project_update_relative_directory() (
     fi
 )
 
+project_update_run_transaction() (
+    transaction_root="${1}"
+    shift
+    transaction_backup="$(mktemp -d)" || return 1
+    transaction_active='false'
+    transaction_count=0
+
+    project_update_restore_transaction() {
+        restore_count=0
+        restore_failed='false'
+        while IFS= read -r restore_file; do
+            restore_count=$((restore_count + 1))
+            if ! cp -p "${transaction_backup}/${restore_count}" "${restore_file}"; then
+                printf 'Unable to restore %s from %s\n' "${restore_file}" "${transaction_backup}/${restore_count}" >&2
+                restore_failed='true'
+            fi
+        done <"${transaction_backup}/files"
+        [ "${restore_failed}" = 'false' ]
+    }
+
+    # Called by the exit trap.
+    # shellcheck disable=SC2329
+    project_update_transaction_cleanup() {
+        if [ "${transaction_active}" = 'true' ]; then
+            if ! project_update_restore_transaction; then
+                printf 'Backups retained in %s\n' "${transaction_backup}" >&2
+                return
+            fi
+        fi
+        rm -rf "${transaction_backup}"
+    }
+
+    trap 'project_update_transaction_cleanup' 0
+    trap 'exit 1' HUP INT TERM
+    true >"${transaction_backup}/files"
+    while [ "${#}" -gt 0 ] && [ "${1}" != '--' ]; do
+        transaction_file="${1}"
+        shift
+        transaction_parent="$(cd "$(dirname "${transaction_file}")" && pwd -P)" || return 1
+        transaction_file="${transaction_parent}/$(basename "${transaction_file}")"
+        case "${transaction_parent}/" in
+        "${transaction_root%/}/"*) ;;
+        *)
+            printf 'Cannot update %s: it is outside the project directory %s.\n' "${transaction_file}" "${transaction_root}" >&2
+            return 1
+            ;;
+        esac
+        case "${transaction_file}" in
+        *','* | *'
+'*)
+            printf 'Cannot mount a file containing a comma or newline: %s\n' "${transaction_file}" >&2
+            return 1
+            ;;
+        *) ;;
+        esac
+        if [ ! -f "${transaction_file}" ] || [ -L "${transaction_file}" ]; then
+            printf 'Cannot update %s: expected an existing regular file.\n' "${transaction_file}" >&2
+            return 1
+        fi
+        if grep -Fqx -- "${transaction_file}" "${transaction_backup}/files"; then
+            continue
+        fi
+        transaction_count=$((transaction_count + 1))
+        cp -p "${transaction_file}" "${transaction_backup}/${transaction_count}" || return 1
+        printf '%s\n' "${transaction_file}" >>"${transaction_backup}/files"
+    done
+    if [ "${#}" -eq 0 ]; then
+        printf 'Cannot run update: missing Docker command.\n' >&2
+        return 1
+    fi
+    shift
+
+    project_update_transaction_docker() (
+        while IFS= read -r transaction_file; do
+            transaction_relative="${transaction_file#"${transaction_root}/"}"
+            set -- --mount "type=bind,src=${transaction_file},dst=/workdir/${transaction_relative}" "$@"
+        done <"${transaction_backup}/files"
+        run_update_command docker run --rm --mount "type=bind,src=${transaction_root},dst=/workdir,readonly" "$@"
+    )
+
+    transaction_active='true'
+    if [ "${1:-}" = '--callback' ]; then
+        shift
+        if "$@"; then
+            transaction_active='false'
+            return 0
+        fi
+    else
+        if project_update_transaction_docker "$@"; then
+            transaction_active='false'
+            return 0
+        fi
+    fi
+    printf 'Update failed; restoring backed-up files.\n' >&2
+    if project_update_restore_transaction; then
+        transaction_active='false'
+    fi
+    return 1
+)
+
 run_update_command() (
     update_command_name="${1}"
     if [ "${#}" -gt 1 ]; then

@@ -183,17 +183,13 @@ update_haskell_cabal_dependencies() {
     fi
 
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${freeze_file_path},dst=/output-cabal.project.freeze" \
-        --env "PROJECT_DIRECTORY=/work/${workspace_path}" \
+    project_update_run_transaction "${repository_directory}" "${freeze_file_path}" -- \
+        --env "PROJECT_DIRECTORY=/workdir/${workspace_path}" \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
@@ -204,13 +200,11 @@ update_haskell_cabal_dependencies() {
                 ;;
             esac
 
-            cabal freeze
-
-            cat "./cabal.project.freeze" >"/output-cabal.project.freeze"
+            cabal freeze --builddir=/tmp/cabal-build
         '
 }
 
-update_haskell_stack_dependencies() {
+update_haskell_stack_dependencies() (
     stack_file="${1}"
     update_target="${2}"
     stack_directory="$(cd "$(dirname "${stack_file}")" && pwd -P)"
@@ -226,30 +220,45 @@ update_haskell_stack_dependencies() {
         touch "${stack_lock_path}"
     fi
 
+    stack_work_directory="${stack_directory}/.stack-work"
+    stack_work_created='false'
+    if [ -L "${stack_work_directory}" ]; then
+        printf 'Cannot use symlinked Stack work directory %s.\n' "${stack_work_directory}" >&2
+        return 1
+    fi
+    if [ ! -d "${stack_work_directory}" ]; then
+        mkdir "${stack_work_directory}" || return 1
+        stack_work_created='true'
+    fi
+    # shellcheck disable=SC2329
+    stack_cleanup() {
+        if [ "${stack_work_created}" = 'true' ]; then
+            rmdir "${stack_work_directory}" 2>/dev/null || true
+        fi
+    }
+    trap 'stack_cleanup' 0
+    trap 'exit 1' HUP INT TERM
+    stack_work_path="$(project_update_relative_directory "${repository_directory}" "${stack_work_directory}")"
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${stack_lock_path},dst=/output-stack.yaml.lock" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
+    project_update_run_transaction "${repository_directory}" "${stack_lock_path}" -- \
+        --mount "type=tmpfs,dst=/workdir/${stack_work_path}" \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'STACK_ROOT=/tmp/stack-root' \
         --env "UPDATE_TARGET=${update_target}" \
         --entrypoint '/bin/sh' \
         "haskell:${haskell_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
             major | minor | patch)
-                stack update
+                stack --work-dir .stack-work update
                 ;;
             lock)
                 ;;
             esac
 
-            stack config build-files
-
-            cat "./stack.yaml.lock" >"/output-stack.yaml.lock"
+            stack --work-dir .stack-work config build-files
         '
-}
+)

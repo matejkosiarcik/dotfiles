@@ -164,44 +164,62 @@ update_rust_dependencies() (
 
     project_directory="$(cd "$(dirname "${cargo_file}")" && pwd -P)"
     repository_directory="$(project_update_repository_root "${project_directory}")" || return 1
-    workspace_directory="$(rust_workspace_directory "${project_directory}")"
-    project_update_repository_root "${workspace_directory}" >/dev/null || return 1
-    cargo_lock_path="${workspace_directory}/Cargo.lock"
     rust_version="$(resolve_rust_version "${project_directory}")"
     cargo_edit_version="$(sed -nE 's/^cargo-edit = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "${source_dir}/container-dependencies/cargo-edit/Cargo.toml")"
 
     project_path="$(project_update_relative_directory "${repository_directory}" "${project_directory}")"
-    workspace_path="$(project_update_relative_directory "${repository_directory}" "${workspace_directory}")"
 
     printf '# Resolved Rust version %s for %s\n' "${rust_version}" "${cargo_file}" >&2
-
-    if [ ! -e "${cargo_lock_path}" ]; then
-        touch "${cargo_lock_path}"
-    fi
 
     if [ -z "${cargo_edit_version}" ]; then
         printf 'Unable to determine the locked cargo-edit version\n' >&2
         return 1
     fi
 
-    rust_output_directory="$(mktemp -d)" || return 1
-    trap 'rm -rf "${rust_output_directory}"' 0
+    rust_metadata_directory="$(mktemp -d)" || return 1
+    trap 'rm -rf "${rust_metadata_directory}"' 0
     trap 'exit 1' HUP INT TERM
+    if ! docker run --rm \
+        --mount "type=bind,src=${repository_directory},dst=/workdir,readonly" \
+        --workdir "/workdir/${project_path}" \
+        --env 'CARGO_HOME=/tmp/cargo' \
+        --env 'CARGO_TARGET_DIR=/tmp/cargo-target' \
+        --entrypoint cargo "rust:${rust_version}" \
+        metadata --format-version 1 --no-deps --offline >"${rust_metadata_directory}/metadata.json"; then
+        printf 'Unable to discover Cargo workspace files for %s.\n' "${cargo_file}" >&2
+        return 1
+    fi
+    jq -r '. as $metadata | ([.workspace_root + "/Cargo.toml"] + [.packages[] | select(.id as $id | $metadata.workspace_members | index($id)) | .manifest_path]) | unique[]' \
+        "${rust_metadata_directory}/metadata.json" >"${rust_metadata_directory}/manifests" || return 1
+    rust_workspace_path="$(jq -r '.workspace_root' "${rust_metadata_directory}/metadata.json")" || return 1
+    case "${rust_workspace_path}" in
+    /workdir) workspace_directory="${repository_directory}" ;;
+    /workdir/*) workspace_directory="${repository_directory}/${rust_workspace_path#/workdir/}" ;;
+    *) printf 'Cargo workspace is outside the Git repository: %s\n' "${rust_workspace_path}" >&2; return 1 ;;
+    esac
+    cargo_lock_path="${workspace_directory}/Cargo.lock"
+    if [ ! -e "${cargo_lock_path}" ]; then
+        touch "${cargo_lock_path}" || return 1
+    fi
+    set -- "${cargo_lock_path}"
+    while IFS= read -r rust_manifest; do
+        case "${rust_manifest}" in
+        /workdir/*) set -- "$@" "${repository_directory}/${rust_manifest#/workdir/}" ;;
+        *) printf 'Cargo workspace manifest is outside the Git repository: %s\n' "${rust_manifest}" >&2; return 1 ;;
+        esac
+    done <"${rust_metadata_directory}/manifests"
+
     # shellcheck disable=SC2016
-    run_update_command docker run --rm \
-        --mount "type=bind,src=${repository_directory},dst=/input,readonly" \
-        --mount "type=bind,src=${rust_output_directory},dst=/output" \
+    project_update_run_transaction "${repository_directory}" "$@" -- \
         --mount "type=bind,src=${source_dir}/container-dependencies/cargo-edit,dst=/deps/cargo-edit,readonly" \
-        --env "PROJECT_DIRECTORY=/work/${project_path}" \
-        --env "WORKSPACE_DIRECTORY=/work/${workspace_path}" \
+        --env "PROJECT_DIRECTORY=/workdir/${project_path}" \
+        --env 'CARGO_TARGET_DIR=/tmp/cargo-target' \
         --env "UPDATE_TARGET=${update_target}" \
         --env "CARGO_EDIT_VERSION=${cargo_edit_version}" \
         --entrypoint '/bin/sh' \
         "rust:${rust_version}" \
         -c '
             set -euf
-            mkdir -p "/work"
-            cp -R "/input/." "/work/"
             cd "${PROJECT_DIRECTORY}"
 
             case "${UPDATE_TARGET}" in
@@ -220,18 +238,5 @@ update_rust_dependencies() (
             esac
 
             cargo update
-
-            cd "${WORKSPACE_DIRECTORY}"
-            find . -type f \( -name "Cargo.toml" -o -name "Cargo.lock" \) -print | while IFS= read -r updated_file; do
-                mkdir -p "/output/$(dirname "${updated_file}")"
-                cat "${updated_file}" >"/output/${updated_file}"
-            done
-        ' || return 1
-
-    find "${rust_output_directory}" -type f \( -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print | while IFS= read -r updated_file; do
-        relative_path="${updated_file#"${rust_output_directory}/"}"
-        if ! cmp -s "${updated_file}" "${workspace_directory}/${relative_path}"; then
-            cat "${updated_file}" >"${workspace_directory}/${relative_path}"
-        fi
-    done
+        '
 )
