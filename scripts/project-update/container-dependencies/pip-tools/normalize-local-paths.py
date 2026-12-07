@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Make pip-compile's local file URLs relative to the project directory."""
 
 import os

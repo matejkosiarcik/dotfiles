@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Find directly referenced local Python package directories."""
 
 import json
@@ -17,9 +16,9 @@ def local_path(value):
 
 
 def requirements_paths(filename, included_files=None):
-    from pip._internal.network.session import PipSession
-    from pip._internal.req.constructors import install_req_from_parsed_requirement
-    from pip._internal.req import req_file
+    from pip._internal.network.session import PipSession  # pylint: disable=import-outside-toplevel
+    from pip._internal.req import req_file  # pylint: disable=import-outside-toplevel
+    from pip._internal.req.constructors import install_req_from_parsed_requirement  # pylint: disable=import-outside-toplevel
 
     original_get_file_content = req_file.get_file_content
 
@@ -45,9 +44,9 @@ def requirements_paths(filename, included_files=None):
 
 def pipfile_paths(filename):
     try:
-        import tomllib
+        import tomllib  # pylint: disable=import-outside-toplevel
     except ImportError:
-        from pip._vendor import tomli as tomllib
+        from pip._vendor import tomli as tomllib  # pylint: disable=import-outside-toplevel
 
     with open(filename, "rb") as pipfile:
         config = tomllib.load(pipfile)

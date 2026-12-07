@@ -1,10 +1,11 @@
-#!/usr/bin/env python3
 """Locate Gitman's checkout directory within the mounted repository."""
 
 import os
 import sys
 
-from gitman.models import Config
+# Gitman is installed in the updater container.
+# pylint: disable-next=import-error
+from gitman.models import Config  # pyright: ignore[reportMissingImports]
 
 
 def main():

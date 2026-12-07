@@ -3,9 +3,10 @@
 import os
 import sys
 
-
 if os.path.basename(sys.argv[0]) == "pip-compile":
-    import click
+    # Click is installed with pip-compile in the updater container.
+    # pylint: disable-next=import-error
+    import click  # pyright: ignore[reportMissingImports]
 
     original_init = click.File.__init__
 
