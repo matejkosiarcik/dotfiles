@@ -259,7 +259,10 @@ update_nodejs_dependencies() (
     pnpm) lockfile='pnpm-lock.yaml' ;;
     yarn) lockfile='yarn.lock' ;;
     bun) lockfile='bun.lock' ;;
-    *) printf 'Unsupported NodeJS package manager %s\n' "${package_manager}" >&2; return 1 ;;
+    *)
+        printf 'Unsupported NodeJS package manager %s\n' "${package_manager}" >&2
+        return 1
+        ;;
     esac
     lockfile_directory="${package_directory}"
     while [ ! -f "${lockfile_directory}/${lockfile}" ] && [ "${lockfile_directory}" != "${repository_directory}" ]; do

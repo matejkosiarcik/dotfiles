@@ -194,7 +194,10 @@ python_prepare_local_dependencies() (
     while IFS= read -r python_container_path; do
         case "${python_container_path}" in
         /workdir/*) python_local_path="${python_repository}/${python_container_path#/workdir/}" ;;
-        *) printf 'Cannot copy local Python dependency %s.\n' "${python_container_path}" >&2; return 1 ;;
+        *)
+            printf 'Cannot copy local Python dependency %s.\n' "${python_container_path}" >&2
+            return 1
+            ;;
         esac
         case "${python_repository}/${python_project_path}/" in
         "${python_local_path%/}/"*)
@@ -273,7 +276,10 @@ update_python_requirements() (
         while IFS= read -r python_requirement_file; do
             case "${python_requirement_file}" in
             /workdir/*) set -- "$@" "${repository_directory}/${python_requirement_file#/workdir/}" ;;
-            *) printf 'Included Python requirements file is outside the Git repository: %s\n' "${python_requirement_file}" >&2; return 1 ;;
+            *)
+                printf 'Included Python requirements file is outside the Git repository: %s\n' "${python_requirement_file}" >&2
+                return 1
+                ;;
             esac
         done <"${python_temporary}/requirements-files"
     fi

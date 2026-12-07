@@ -132,7 +132,7 @@ project_update_run_transaction() (
     }
 
     # Called by the exit trap.
-    # shellcheck disable=SC2329
+    # shellcheck disable=SC2317,SC2329
     project_update_transaction_cleanup() {
         if [ "${transaction_active}" = 'true' ]; then
             if ! project_update_restore_transaction; then

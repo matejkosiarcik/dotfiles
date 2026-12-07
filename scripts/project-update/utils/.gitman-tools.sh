@@ -17,7 +17,8 @@ update_gitman_dependencies() (
 
     gitman_temporary="$(mktemp -d)" || return 1
     true >"${gitman_temporary}/created-directories"
-    # shellcheck disable=SC2329
+    # Called by the exit trap.
+    # shellcheck disable=SC2317,SC2329
     gitman_cleanup() {
         while IFS= read -r gitman_created_directory; do
             rmdir "${gitman_created_directory}" 2>/dev/null || true
@@ -44,10 +45,16 @@ update_gitman_dependencies() (
     fi
     case "${gitman_container_location}" in
     /workdir/*) gitman_location="${repository_directory}/${gitman_container_location#/workdir/}" ;;
-    *) printf 'Gitman checkout location cannot be the project root: %s\n' "${gitman_container_location}" >&2; return 1 ;;
+    *)
+        printf 'Gitman checkout location cannot be the project root: %s\n' "${gitman_container_location}" >&2
+        return 1
+        ;;
     esac
     case "${gitman_directory}/" in
-    "${gitman_location%/}/"*) printf 'Gitman checkout location contains the project being updated: %s\n' "${gitman_location}" >&2; return 1 ;;
+    "${gitman_location%/}/"*)
+        printf 'Gitman checkout location contains the project being updated: %s\n' "${gitman_location}" >&2
+        return 1
+        ;;
     *) ;;
     esac
     gitman_missing_directory="${gitman_location}"

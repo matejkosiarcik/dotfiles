@@ -326,7 +326,8 @@ update_dart_dependencies() (
 
     dart_temporary="$(mktemp -d)" || return 1
     true >"${dart_temporary}/created-directories"
-    # shellcheck disable=SC2329
+    # Called by the exit trap.
+    # shellcheck disable=SC2317,SC2329
     dart_cleanup() {
         while IFS= read -r dart_created_directory; do
             rmdir "${dart_created_directory}" 2>/dev/null || true
@@ -355,7 +356,10 @@ update_dart_dependencies() (
         case "${dart_container_parent}" in
         /workdir) dart_cache_parent="${workspace_directory}" ;;
         /workdir/*) dart_cache_parent="${workspace_directory}/${dart_container_parent#/workdir/}" ;;
-        *) printf 'Dart workspace member is outside the Git repository: %s\n' "${dart_container_parent}" >&2; return 1 ;;
+        *)
+            printf 'Dart workspace member is outside the Git repository: %s\n' "${dart_container_parent}" >&2
+            return 1
+            ;;
         esac
         dart_cache_parent="$(cd "${dart_cache_parent}" && pwd -P)" || return 1
         project_update_repository_root "${dart_cache_parent}" >/dev/null || return 1

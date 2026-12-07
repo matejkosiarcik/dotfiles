@@ -230,7 +230,8 @@ update_haskell_stack_dependencies() (
         mkdir "${stack_work_directory}" || return 1
         stack_work_created='true'
     fi
-    # shellcheck disable=SC2329
+    # Called by the exit trap.
+    # shellcheck disable=SC2317,SC2329
     stack_cleanup() {
         if [ "${stack_work_created}" = 'true' ]; then
             rmdir "${stack_work_directory}" 2>/dev/null || true
