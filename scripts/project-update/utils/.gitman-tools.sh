@@ -83,10 +83,10 @@ update_gitman_dependencies() (
             cd "${PROJECT_DIRECTORY}"
 
             if [ "${UPDATE_TARGET}" = "major" ] || [ "${UPDATE_TARGET}" = "minor" ] || [ "${UPDATE_TARGET}" = "patch" ]; then
-                gitman update --force
+                python /deps/gitman/run.py update --force
             elif [ "${UPDATE_TARGET}" = "lock" ]; then
-                gitman install --force --fetch
+                python /deps/gitman/run.py install --force --fetch
             fi
-            gitman lock
+            python /deps/gitman/run.py lock
         '
 )
