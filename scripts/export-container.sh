@@ -20,12 +20,12 @@ if ! docker container inspect "${container_name}" >/dev/null 2>&1; then
 fi
 
 directory_name="$(printf '%s' "${container_name}" | LC_ALL=C tr -c 'a-zA-Z0-9-' '-')"
-output_directory="${PWD}/${directory_name}"
-suffix='0'
+suffix='1'
+output_directory="${PWD}/${directory_name}--${suffix}"
 
 while [ -e "${output_directory}" ] || [ -L "${output_directory}" ]; do
     suffix=$((suffix + 1))
-    output_directory="${PWD}/${directory_name}-${suffix}"
+    output_directory="${PWD}/${directory_name}--${suffix}"
 done
 mkdir -p "${output_directory}"
 
