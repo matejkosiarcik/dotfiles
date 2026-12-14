@@ -39,15 +39,15 @@ alias g='git'
 
 # Automatic PR creation
 ghpr() {
-    gh pr create --assignee matejkosiarcik --title "Matej Košiarčik - Development PR - $(date +'%Y-%m-%dT%H-%M-%S')" --body "" <"/dev/null"
+    gh pr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --body '' <'/dev/null'
     sleep 2
-    gh pr merge --auto --merge <"/dev/null"
+    gh pr merge --auto --merge <'/dev/null'
 }
 
 glpr() {
-    glab mr create --assignee matejkosiarcik --title "Matej Košiarčik - Development PR - $(date +'%Y-%m-%dT%H-%M-%S')" --description "" --remove-source-branch <"/dev/null"
+    glab mr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --description '' --remove-source-branch <'/dev/null'
     sleep 3
-    glab mr merge "$(git branch --show-current)" --auto-merge --remove-source-branch --yes <"/dev/null"
+    glab mr merge "$(git branch --show-current)" --auto-merge --remove-source-branch --yes <'/dev/null'
 }
 
 # Download video/audio from youtube with best quality
