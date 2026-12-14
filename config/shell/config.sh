@@ -38,8 +38,17 @@ alias s='tig status'
 alias g='git'
 
 # Automatic PR creation
-alias ghpr='gh pr create --assignee matejkosiarcik --title "Development PR" --body "" <"/dev/null" && sleep 2 <"/dev/null" && gh pr merge --auto --merge <"/dev/null"'
-alias glpr='glab mr create --assignee matejkosiarcik --title "Development PR" --description "" --remove-source-branch <"/dev/null" && sleep 3 && glab mr merge "$(git branch --show-current)" --auto-merge --remove-source-branch --yes <"/dev/null"'
+ghpr() {
+    gh pr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --body '' <'/dev/null'
+    sleep 2
+    gh pr merge --auto --merge <'/dev/null'
+}
+
+glpr() {
+    glab mr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --description '' --remove-source-branch <'/dev/null'
+    sleep 3
+    glab mr merge "$(git branch --show-current)" --auto-merge --remove-source-branch --yes <'/dev/null'
+}
 
 # Download video/audio from youtube with best quality
 # `-f best` is not enough, because it is limited to 1080p (IIRC)
