@@ -54,4 +54,7 @@ tar -xf "${tmpdir}/container.tar" \
 rm -rf "${tmpdir}"
 trap - EXIT HUP INT TERM
 
+sudo chown -R "$(whoami)" "${output_directory}/fs"
+sudo find "${output_directory}/fs" -exec chmod a+r {} +
+
 printf 'Container %s exported to %s\n' "${container_name}" "${output_directory}" >&2
