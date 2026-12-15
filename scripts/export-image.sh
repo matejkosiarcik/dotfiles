@@ -58,6 +58,6 @@ cleanup
 trap - EXIT HUP INT TERM
 
 sudo chown -R "$(whoami)" "${output_directory}/fs"
-sudo find "${output_directory}/fs" -exec chmod a+r {} +
+sudo find "${output_directory}/fs" \( -type d -or -type f \) -exec chmod a+r {} +
 
 printf 'Image %s exported to %s\n' "${image_name}" "${output_directory}" >&2
