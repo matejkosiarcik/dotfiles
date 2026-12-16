@@ -39,13 +39,15 @@ alias g='git'
 
 # Automatic PR creation
 ghpr() {
-    gh pr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --body '' <'/dev/null'
+    pr_date="$(date +'%Y-%m-%d %H:%M:%S')"
+    gh pr create --assignee matejkosiarcik --title "$(printf 'Development - %s' "${pr_date}")" --body '' <'/dev/null'
     sleep 2
     gh pr merge --auto --merge <'/dev/null'
 }
 
 glpr() {
-    glab mr create --assignee matejkosiarcik --title "$(printf 'Matej Ko\305\241iar\304\215ik - Development PR - %s' "$(date +'%Y-%m-%dT%H-%M-%S')")" --description '' --remove-source-branch <'/dev/null'
+    pr_date="$(date +'%Y-%m-%d %H:%M:%S')"
+    glab mr create --assignee matejkosiarcik --title "$(printf 'Development - %s' "${pr_date}")" --description '' --remove-source-branch <'/dev/null'
     sleep 3
     glab mr merge "$(git branch --show-current)" --auto-merge --remove-source-branch --yes <'/dev/null'
 }
