@@ -167,3 +167,7 @@ gdiff() {
     fi
     git diff --no-index "${1}" "${2}" | diff2html -s side -i stdin
 }
+
+what() {
+    whatisit "${@}" | tr -d '\n' | tee /dev/stderr | pbcopy
+}
