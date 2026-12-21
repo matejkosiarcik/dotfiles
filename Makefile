@@ -9,8 +9,10 @@ PATH := $(PROJECT_DIR)/venv/bin:$(PATH)
 # Define portable datetime format
 define_log_function := log_timestamp() { date_supports_milliseconds="$$(date '+%3N')"; case "$${date_supports_milliseconds}" in [0-9][0-9][0-9]) milliseconds_format='%3N' ;; *) milliseconds_format='000' ;; esac; date "+%Y-%m-%dT%H:%M:%S.$${milliseconds_format}Z"; }; log() { log_level="$$1"; shift; log_timestamp="$$(log_timestamp)"; printf '%s\n' "$${*}" | while IFS= read -r log_message || [ -n "$${log_message}" ]; do printf '%s [%s]: %s\n' "$${log_timestamp}" "$$log_level" "$${log_message}"; done >&2; }
 
-NPM_COMPONENTS_ALL = $(shell find '.' -type f -name 'package.json' -not \( -path '*/app-data/*' -or -path '*/gitman-repositories/*' -or -path '*/node_modules/*' -or -path '*/venv/*' \) -exec dirname {} \; | LC_ALL=C sort | base64 | tr -d '\n')
-PYTHON_COMPONENTS = $(shell find '.' -type f -name 'requirements.txt' -not \( -path '*/app-data/*' -or -path '*/gitman-repositories/*' -or -path '*/node_modules/*' -or -path '*/venv/*' \) -exec dirname {} \; | LC_ALL=C sort | base64 | tr -d '\n')
+cached = $(eval $(1) := $(2))$(value $(1))
+
+NPM_COMPONENTS_ALL = $(call cached,NPM_COMPONENTS_ALL,$(shell find '.' -type f -name 'package.json' -not \( -path '*/app-data/*' -or -path '*/gitman-repositories/*' -or -path '*/node_modules/*' -or -path '*/venv/*' \) -exec dirname {} \; | LC_ALL=C sort | base64 | tr -d '\n'))
+PYTHON_COMPONENTS = $(call cached,PYTHON_COMPONENTS,$(shell find '.' -type f -name 'requirements.txt' -not \( -path '*/app-data/*' -or -path '*/gitman-repositories/*' -or -path '*/node_modules/*' -or -path '*/venv/*' \) -exec dirname {} \; | LC_ALL=C sort | base64 | tr -d '\n'))
 
 .POSIX:
 .SILENT:
