@@ -326,7 +326,7 @@ update_gradle_dependencies() (
     gradle_file_list="$(mktemp)" || return 1
     trap 'rm -f "${gradle_file_list}"' 0
     trap 'exit 1' HUP INT TERM
-    find "${workspace_directory}" -type f -name '*.lockfile' -print >"${gradle_file_list}" || return 1
+    find "${workspace_directory}" -type f -name '*.lockfile' -print | project_update_exclude_dependencies "${workspace_directory}" >"${gradle_file_list}" || return 1
     set -- "${gradle_lock_path}"
     while IFS= read -r gradle_file_path; do
         set -- "$@" "${gradle_file_path}"
