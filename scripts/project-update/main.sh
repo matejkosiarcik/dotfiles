@@ -114,14 +114,14 @@ glob() {
     if git rev-parse --show-toplevel >/dev/null 2>&1; then
         # This is a git repo
         while [ "${#}" -ge 1 ]; do
-            git ls-files "${1}" "*/${1}"
-            git ls-files --others --exclude-standard "${1}" "*/${1}"
+            git ls-files "${1}" "*/${1}" | project_update_exclude_dependencies
+            git ls-files --others --exclude-standard "${1}" "*/${1}" | project_update_exclude_dependencies
             shift
         done
     else
         # This is not a git repo
         while [ "${#}" -ge 1 ]; do
-            find "." -name "${1}" -maxdepth 1 | sed -E 's~^./~~'
+            find "." -name "${1}" -maxdepth 1 | sed -E 's~^./~~' | project_update_exclude_dependencies
             shift
         done
     fi

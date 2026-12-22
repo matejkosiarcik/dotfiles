@@ -1,6 +1,30 @@
 #!/bin/sh
 set -euf
 
+# Keep this list shared by every runtime and recursive workspace scan. Match
+# directory components only, so similarly named project files remain eligible.
+project_update_exclude_dependencies() (
+    dependency_scan_root="${1:-}"
+    while IFS= read -r dependency_path; do
+        dependency_relative_path="${dependency_path}"
+        if [ -n "${dependency_scan_root}" ]; then
+            dependency_relative_path="${dependency_path#"${dependency_scan_root%/}"/}"
+        fi
+        case "/${dependency_relative_path}" in
+        */node_modules/* | */bower_components/* | */jspm_packages/* | */.yarn/* | */.pnp/* | \
+            */vendor/* | */deps/* | */_build/* | */.build/* | */.dart_tool/* | */.pub-cache/* | \
+            */venv/* | */.venv/* | */env/* | */.env/* | */__pypackages__/* | */site-packages/* | \
+            */.tox/* | */.nox/* | */.bundle/* | */.gradle/* | */.m2/* | */.ivy2/* | \
+            */target/* | */.cargo/* | */.stack-work/* | */dist-newstyle/* | */.cabal/* | \
+            */.julia/* | */.nuget/* | */.paket/* | */Carthage/Build/* | */Pods/*)
+            continue
+            ;;
+        *) ;;
+        esac
+        printf '%s\n' "${dependency_path}"
+    done
+)
+
 project_update_is_simple_version() {
     printf '%s\n' "${1}" | grep -qE '^(latest|[0-9]+(\.[0-9]+){0,2})$'
 }

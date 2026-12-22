@@ -106,7 +106,7 @@ update_dotnet_project() (
     dotnet_file_list="$(mktemp)" || return 1
     trap 'rm -f "${dotnet_file_list}"' 0
     trap 'exit 1' HUP INT TERM
-    find "${workspace_directory}" -type f \( -name 'Directory.Packages.props' -o -name 'packages.lock.json' \) -print >"${dotnet_file_list}" || return 1
+    find "${workspace_directory}" -type f \( -name 'Directory.Packages.props' -o -name 'packages.lock.json' \) -print | project_update_exclude_dependencies "${workspace_directory}" >"${dotnet_file_list}" || return 1
     set -- "${project_file_path}"
     while IFS= read -r dotnet_file; do
         set -- "$@" "${dotnet_file}"
