@@ -17,3 +17,15 @@ Analyze codebase:
 ```sh
 tokei '.' --hidden --output 'json' --exclude '.git' --exclude '*-lock.*' --exclude '*.lock' --exclude '*.lockb' --exclude 'npm-shrinkwrap.json' --exclude 'go.sum' | tokei-pie --output-html 'tokei.html'
 ```
+
+Tmux create new session:
+
+```sh
+tmux new -s tmux
+```
+
+Tmux attach to session:
+
+```sh
+tmux attach -t tmux
+```
